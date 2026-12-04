@@ -1,0 +1,1 @@
+Brand icon assets in this folder were obtained from Lobe Icons (https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons). See LICENSE. Brand marks identify model providers.

@@ -1,0 +1,304 @@
+let activeConversation=null;
+let conversationQuery="";
+let conversationCategory="";
+let conversationView="active";
+const conversationMenu=document.createElement("section");
+conversationMenu.id="conversationActions";
+conversationMenu.className="conversation-menu";
+conversationMenu.setAttribute("aria-label","对话操作");
+conversationMenu.hidden=true;
+document.body.append(conversationMenu);
+const conversationReduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
+let conversationAnchor=null,conversationAnimation=null;
+
+function positionConversationMenu(){
+  if(!conversationAnchor?.isConnected)return;
+  const anchor=conversationAnchor.getBoundingClientRect();
+  const width=154, margin=8, gap=6;
+  const left=Math.max(margin,Math.min(anchor.right+gap,innerWidth-width-margin));
+  const above=anchor.top+conversationMenu.offsetHeight>innerHeight-margin;
+  conversationMenu.style.left=left+"px";
+  conversationMenu.style.top=Math.max(margin,above?anchor.bottom-conversationMenu.offsetHeight:anchor.top)+"px";
+  conversationMenu.style.transformOrigin=(left>anchor.right?"left":"right")+" "+(above?"bottom":"top");
+}
+function motionConversationMenu(open){
+  const animation=conversationAnimation;
+  const start=animation?{opacity:getComputedStyle(conversationMenu).opacity,transform:getComputedStyle(conversationMenu).transform}:null;
+  animation?.cancel();
+  conversationAnimation=null;
+  if(conversationReduceMotion.matches||typeof conversationMenu.animate!=="function"){
+    conversationMenu.hidden=!open;
+    return;
+  }
+  const expanded={opacity:1,transform:"none"};
+  const folded={opacity:0,transform:"translateX(-7px) scale(.96)"};
+  const next=conversationMenu.animate([start||(open?folded:expanded),open?expanded:folded],{
+    duration:open?210:145,easing:open?"cubic-bezier(.17,.78,.24,1)":"ease-in",fill:"both"
+  });
+  conversationAnimation=next;
+  next.finished.then(()=>{
+    if(conversationAnimation!==next)return;
+    conversationAnimation=null;
+    if(!open)conversationMenu.hidden=true;
+    next.cancel();
+  }).catch(()=>{});
+}
+function closeConversationMenu(restoreFocus=false){
+  if(!conversationAnchor)return;
+  const anchor=conversationAnchor;
+  conversationAnchor=null;
+  anchor.setAttribute("aria-expanded","false");
+  if(restoreFocus&&anchor.isConnected)anchor.focus({preventScroll:true});
+  conversationMenu.inert=true;
+  motionConversationMenu(false);
+}
+function showConversationMenu(button){
+  if(conversationAnchor===button){closeConversationMenu(true);return}
+  closeConversationMenu();
+  const item=state.conversations.find(row=>row.id===button.dataset.conversationMenu);
+  if(!item)return;
+  conversationAnchor=button;
+  conversationMenu.innerHTML=[
+    ["rename","重命名","edit"],["category","设置分类","assets"],
+    [item.status==="archived"?"unarchive":"archive",item.status==="archived"?"取消归档":"归档","archive"],
+    ["delete","删除","bin"]
+  ].map(([action,label,glyph])=>'<button type="button" data-conversation-action="'+action+'" data-conversation-id="'+item.id+'">'+icon(glyph)+'<span>'+label+'</span></button>').join("");
+  conversationMenu.hidden=false;
+  conversationMenu.inert=false;
+  button.setAttribute("aria-expanded","true");
+  positionConversationMenu();
+  motionConversationMenu(true);
+  conversationMenu.querySelector("button").focus({preventScroll:true});
+}
+window.addEventListener("resize",positionConversationMenu);
+document.addEventListener("scroll",positionConversationMenu,{capture:true,passive:true});
+
+function conversationId(){
+  return crypto.randomUUID?.()||Date.now()+"-"+Math.random().toString(36).slice(2);
+}
+function initializeConversations(){
+  if(Array.isArray(state.conversations))return;
+  state.conversations=[];
+  const prior=state.jobs.filter(job=>job.project===0&&job.mode==="chat"&&!job.conversation);
+  if(prior.length){
+    const id=conversationId();
+    state.conversations.push({id,title:"早期对话",category:"",status:"active",updated:Date.now()});
+    prior.forEach(job=>job.conversation=id);
+    save();
+  }
+}
+function currentConversation(){
+  return state.conversations.find(item=>item.id===activeConversation&&item.status!=="deleted");
+}
+function recordConversation(job,prompt,conversation=currentConversation(),activate=true){
+  let item=conversation;
+  if(!item||item.status!=="active"){
+    item={id:conversationId(),title:(prompt||job.title).replace(/\s+/g," ").slice(0,42),category:"",status:"active",updated:Date.now()};
+    state.conversations.unshift(item);
+    if(activate){activeConversation=item.id;conversationView="active";conversationCategory="";conversationQuery="";}
+  }
+  item.updated=Date.now();
+  job.conversation=item.id;
+}
+function newConversation(){
+  activeConversation=null;
+  closeConversationMenu();
+  conversationView="active";
+  page="home";mode="chat";modelChoice.chat=modelPreferences().defaultId;draft="";beforePolish=null;file=null;
+  clearReference();render();$("#prompt").focus();
+}
+function conversationSidebar(){
+  return '<div class="conversation-heading"><h2>对话</h2></div><div class="conversation-search">'+icon("search")+'<input type="search" id="conversationSearch" aria-label="搜索对话" placeholder="搜索对话" value="'+safe(conversationQuery)+'"></div>'
+    +'<div class="conversation-controls" role="group" aria-label="对话列表"><button type="button" data-conversation-view="active" aria-pressed="'+(conversationView==="active")+'">全部</button><button type="button" data-conversation-view="archived" aria-pressed="'+(conversationView==="archived")+'">已归档</button></div>'
+    +'<div id="conversationCategories"></div><div id="conversationList" class="conversation-list"></div>';
+}
+function updateConversationSidebar(){
+  closeConversationMenu();
+  const list=$("#conversationList");
+  if(!list)return;
+  const visible=state.conversations.filter(item=>item.status===conversationView);
+  const categories=[...new Set(visible.map(item=>item.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh-CN"));
+  if(conversationCategory&&!categories.includes(conversationCategory))conversationCategory="";
+  const query=conversationQuery.trim().toLocaleLowerCase();
+  $("#conversationCategories").innerHTML=categories.length?'<select id="conversationCategory" aria-label="筛选对话分类"><option value="">所有分类</option>'+categories.map(category=>'<option value="'+safe(category)+'" '+(category===conversationCategory?'selected':'')+'>'+safe(category)+'</option>').join("")+'</select>':"";
+  const rows=visible.filter(item=>{
+    if(conversationCategory&&item.category!==conversationCategory)return false;
+    if(!query)return true;
+    return [item.title,item.category,...state.jobs.filter(job=>job.conversation===item.id).map(job=>job.prompt||job.result)].join(" ").toLocaleLowerCase().includes(query);
+  }).sort((a,b)=>b.updated-a.updated);
+  const scroll=list.scrollTop;
+  list.innerHTML=rows.map(item=>{
+    return '<div class="conversation-row"><div class="conversation-row-inner"><button type="button" class="conversation-entry" data-open-conversation="'+item.id+'" '+(item.id===activeConversation&&page==="home"?'aria-current="true"':'')+'>'+icon("chat")+'<span><strong class="conversation-title" title="'+safe(item.title)+'"><span>'+safe(item.title)+'</span></strong>'+(item.category?'<small>'+safe(item.category)+'</small>':'')+'</span></button><button type="button" class="conversation-more" data-conversation-menu="'+item.id+'" aria-label="'+safe(item.title)+'的操作" aria-controls="conversationActions" aria-expanded="false">···</button></div></div>';
+  }).join("")||'<p class="conversation-empty">'+(query?"没有匹配的对话。":conversationView==="archived"?"还没有归档对话。":"开始新对话后会显示在这里。")+'</p>';
+  list.scrollTop=scroll;
+}
+function conversationTimeline(item){
+  const messages=state.jobs.filter(job=>job.conversation===item.id).slice().reverse();
+  return '<section class="conversation-timeline"><header><div><h1>'+safe(item.title)+'</h1><p>'+safe([item.category,item.status==="archived"?"已归档":""].filter(Boolean).join(" · "))+'</p></div></header>'
+    +messages.map(job=>'<article class="conversation-exchange"><p class="conversation-user">'+safe(job.prompt||job.title)+'</p><div class="conversation-answer"><strong>'+safe(job.modelName||"AI 对话")+'</strong><pre>'+safe(job.answer||job.result)+'</pre></div></article>').join("")+'</section>';
+}
+function conversationTrash(){
+  const deleted=state.conversations.filter(item=>item.status==="deleted").sort((a,b)=>b.updated-a.updated);
+  return '<section class="box"><div class="boxhead"><h3>已删除对话</h3></div>'+(deleted.map(item=>'<div class="trash-category">'+icon("chat")+'<div><strong>'+safe(item.title)+'</strong></div><button type="button" class="dock-control" data-restore-conversation="'+item.id+'">恢复</button></div>').join("")||'<p class="empty trash-empty">没有已删除的对话。</p>')+'</section>';
+}
+function changeConversationStatus(item,status){
+  item.status=status;
+  item.updated=Date.now();
+  if(status==="deleted"&&activeConversation===item.id)activeConversation=null;
+  closeConversationMenu();
+  save();render();
+}
+function showConversationEditor(item,action){
+  const category=action==="category";
+  openDialog(category?"设置分类":"重命名对话",
+    '<label for="conversationEdit">'+(category?"分类名称（留空可移除）":"对话名称")+'</label><input class="dialoginput" id="conversationEdit" maxlength="'+(category?30:80)+'" value="'+safe(category?item.category:item.title)+'">',
+    '<button type="button" data-close-conversation-dialog>取消</button><button type="submit" class="primary" value="conversation-edit" data-conversation-id="'+item.id+'" data-edit-conversation="'+action+'">保存</button>');
+  $("#conversationEdit").focus();
+}
+function submitConversationEdit(event){
+  event.preventDefault();
+  const item=state.conversations.find(row=>row.id===event.submitter.dataset.conversationId);
+  const value=$("#conversationEdit").value.trim();
+  if(!item)return;
+  if(event.submitter.dataset.editConversation==="rename"){
+    if(!value){notify("请输入对话名称");$("#conversationEdit").focus();return}
+    item.title=value;
+  }else item.category=value;
+  closeConversationMenu();
+  save();$("#dialog").close();render();
+}
+document.addEventListener("input",event=>{
+  if(event.target.id!=="conversationSearch")return;
+  conversationQuery=event.target.value;closeConversationMenu();updateConversationSidebar();
+});
+document.addEventListener("change",event=>{
+  if(event.target.id!=="conversationCategory")return;
+  conversationCategory=event.target.value;closeConversationMenu();updateConversationSidebar();
+  $("#conversationCategory")?.focus({preventScroll:true});
+});
+document.addEventListener("keydown",event=>{
+  if(!conversationAnchor)return;
+  if(event.key==="Escape"&&!$("#dialog").open){
+    event.preventDefault();closeConversationMenu(true);
+  }
+  if(["ArrowDown","ArrowUp","Home","End"].includes(event.key)&&conversationMenu.contains(event.target)){
+    const buttons=[...conversationMenu.querySelectorAll("button")];
+    const index=buttons.indexOf(document.activeElement);
+    event.preventDefault();
+    buttons[event.key==="Home"?0:event.key==="End"?buttons.length-1:(index+(event.key==="ArrowDown"?1:buttons.length-1))%buttons.length].focus();
+  }
+});
+document.addEventListener("click",event=>{
+  const button=event.target.closest("button"), data=button?.dataset;
+  if(conversationAnchor&&!event.composedPath().includes(conversationMenu)&&!event.target.closest(".conversation-more"))closeConversationMenu();
+  if(!button)return;
+  if(button.id==="newChat")newConversation();
+  if(data.openConversation){
+    activeConversation=data.openConversation;
+    page="home";mode="chat";draft="";beforePolish=null;file=null;
+    clearReference();render();window.scrollTo(0,0);
+  }
+  if(data.conversationView){
+    conversationView=data.conversationView;conversationCategory="";closeConversationMenu();
+    document.querySelectorAll("[data-conversation-view]").forEach(control=>control.setAttribute("aria-pressed",String(control.dataset.conversationView===conversationView)));
+    updateConversationSidebar();
+  }
+  if(data.conversationMenu)showConversationMenu(button);
+  const action=data.conversationAction;
+  if(action){
+    closeConversationMenu(true);
+    const item=state.conversations.find(row=>row.id===data.conversationId);
+    if(!item)return;
+    if(action==="rename"||action==="category")showConversationEditor(item,action);
+    if(action==="archive"||action==="unarchive"){
+      if(activeConversation===item.id)activeConversation=null;
+      changeConversationStatus(item,action==="archive"?"archived":"active");
+      notify(action==="archive"?"已归档":"已取消归档");
+    }
+    if(action==="delete")openDialog("删除对话",'<p>将「'+safe(item.title)+'」移到回收站？之后可从设置恢复。</p>',
+      '<button type="button" data-close-conversation-dialog>取消</button><button type="button" class="primary" data-delete-conversation="'+item.id+'">删除</button>');
+  }
+  if(button.hasAttribute("data-close-conversation-dialog"))$("#dialog").close();
+  if(data.deleteConversation||data.restoreConversation){
+    const item=state.conversations.find(row=>row.id===(data.deleteConversation||data.restoreConversation));
+    if(!item)return;
+    if($("#dialog").open)$("#dialog").close();
+    if(data.deleteConversation){
+      item.previousStatus=item.status;
+      changeConversationStatus(item,"deleted");notify("已将对话移入回收站");
+    }else{
+      changeConversationStatus(item,item.previousStatus==="archived"?"archived":"active");notify("对话已恢复");
+    }
+  }
+});
+
+
+const titleMotionPreference=matchMedia("(prefers-reduced-motion: reduce)");
+const titleAnimations=new WeakMap();
+function startTitleScroll(entry){
+  if(titleMotionPreference.matches||titleAnimations.has(entry))return;
+  const mask=entry.querySelector(".conversation-title");
+  const content=mask?.firstElementChild;
+  if(!content||typeof content.animate!=="function")return;
+  const distance=Math.ceil(content.getBoundingClientRect().width-mask.clientWidth);
+  if(distance<2)return;
+  mask.classList.add("is-scrolling");
+  const duration=Math.max(900,distance*28);
+  const animation=content.animate([
+    {transform:"translateX(0)",offset:0},
+    {transform:"translateX(0)",offset:350/(duration+350)},
+    {transform:"translateX(-"+(distance+1)+"px)",offset:1}
+  ],{duration:duration+350,easing:"linear",fill:"forwards"});
+  titleAnimations.set(entry,animation);
+}
+function stopTitleScroll(entry){
+  const animation=titleAnimations.get(entry);
+  if(!animation)return;
+  animation.cancel();
+  titleAnimations.delete(entry);
+  entry.querySelector(".conversation-title")?.classList.remove("is-scrolling");
+}
+document.addEventListener("pointerover",event=>{
+  const entry=event.target.closest(".conversation-entry");
+  if(entry&&!entry.contains(event.relatedTarget)&&event.pointerType!=="touch")startTitleScroll(entry);
+});
+document.addEventListener("pointerout",event=>{
+  const entry=event.target.closest(".conversation-entry");
+  if(entry&&!entry.contains(event.relatedTarget)&&document.activeElement!==entry)stopTitleScroll(entry);
+});
+document.addEventListener("focusin",event=>{
+  if(event.target.matches(".conversation-entry:focus-visible"))startTitleScroll(event.target);
+});
+document.addEventListener("focusout",event=>{
+  if(event.target.matches(".conversation-entry")&&!event.target.matches(":hover"))stopTitleScroll(event.target);
+});
+titleMotionPreference.addEventListener("change",event=>{
+  if(event.matches)document.querySelectorAll(".conversation-entry").forEach(stopTitleScroll);
+});
+function initializeSidebarToggle(){
+  const shell=document.querySelector(".shell");
+  const sidebar=$("#conversationSidebar");
+  const collapse=$("#collapseSidebar"),expand=$("#expandSidebar");
+  const storageKey="deskflow-sidebar-collapsed";
+  function setCollapsed(collapsed,updateFocus){
+    closeConversationMenu();
+    shell.classList.toggle("sidebar-collapsed",collapsed);
+    collapse.setAttribute("aria-expanded",String(!collapsed));
+    expand.setAttribute("aria-expanded",String(!collapsed));
+    expand.hidden=!collapsed;
+    if(collapsed && updateFocus)expand.focus({preventScroll:true});
+    sidebar.inert=collapsed;
+    if(!collapsed && updateFocus)collapse.focus({preventScroll:true});
+  }
+  collapse.innerHTML=icon("collapse");
+  expand.innerHTML=icon("expand");
+  let stored=false;
+  try{stored=localStorage.getItem(storageKey)==="1"}catch{}
+  setCollapsed(stored,false);
+  const change=collapsed=>{
+    setCollapsed(collapsed,true);
+    try{localStorage.setItem(storageKey,collapsed?"1":"0")}catch{}
+  };
+  collapse.addEventListener("click",()=>change(true));
+  expand.addEventListener("click",()=>change(false));
+}

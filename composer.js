@@ -1,0 +1,342 @@
+const modelCatalog = {
+  chat: [
+    ["nemotron","Nemotron Lightning","NVIDIA","N","#548518"],
+    ["deepseek-v41","DeepSeek V4.1 Flash","深度求索","D","#497cf1"],
+    ["deepseek","DeepSeek V4 Flash","深度求索","D","#497cf1"],
+    ["kimi","Kimi K3.1 Pro","月之暗面","K","#4d5b84"],
+    ["glm","GLM 5.3 Flash","智谱","智","#5678c5"],
+    ["gpt","GPT-OSS 20B","OpenAI","◉","#24785e"],
+    ["muse","Muse Glimmer 30B","Meta","∞","#087bc9"],
+    ["qwen","Qwen 3.5 122B","阿里云","Q","#7950ce"]
+  ],
+  image: [
+    ["seedream","Seedream","字节跳动 Seed","S","#3e6cc5"],
+    ["gpt-image","GPT Image","OpenAI","◉","#24785e"],
+    ["wan-image","通义万相","阿里云","W","#7950ce"],
+    ["flux","FLUX","Black Forest Labs","F","#85924f"]
+  ],
+  video: [
+    ["seedance","Seedance","字节跳动 Seed","S","#3e6cc5"],
+    ["kling","可灵 Kling","快手","K","#ce733f"],
+    ["wan-video","通义万相","阿里云","W","#7950ce"],
+    ["veo","Veo","Google","G","#3973d2"]
+  ]
+};
+const resolutions=["分辨率","480P","720P","1080P","2K","4K"];
+const parameterOptions = {
+  image:{ratio:["比例","1:1","16:9","9:16","4:3","3:4"],resolution:resolutions,format:["格式","PNG","JPG","WebP"],count:["数量","1","2","3","4"]},
+  video:{ratio:["比例","16:9","9:16","1:1"],resolution:resolutions,format:["格式","MP4","WebM"],count:["数量","1","2","3","4"],seconds:["时长","5 秒","10 秒","15 秒"]}
+};
+const modelChoice = {chat:"nemotron",image:"seedream",video:"seedance"};
+const generation = {
+  image:{ratio:"1:1",resolution:"1080P",format:"PNG",count:"1"},
+  video:{ratio:"16:9",resolution:"720P",format:"MP4",count:"1",seconds:"5 秒"}
+};
+const providerAssets = {
+  glm:"zhipu-color",muse:"meta-color",qwen:"qwen-color",
+  "wan-image":"qwen-color","wan-video":"qwen-color",kling:"kling-color",flux:"flux"
+};
+function providerIcon(model) {
+  const asset=providerAssets[model[0]];
+  const image=asset?'<img src="model-icons/'+asset+'.svg" alt="">':model[3];
+  return '<span class="provider-icon'+(asset?' provider-logo':'')+'" aria-hidden="true" style="--provider:'+model[4]+'">'+image+'</span>';
+}
+function currentModel(taskMode) {
+  const options=taskMode==="chat"?visibleChatModels():modelCatalog[taskMode];
+  return options.find(model=>model[0]===modelChoice[taskMode])||options[0];
+}
+function modelSelector(taskMode) {
+  const model=currentModel(taskMode);
+  return '<button type="button" class="dock-control" id="modelPicker" aria-controls="dockMenu" aria-expanded="false" aria-label="选择模型，当前 '+safe(model[1])+'">'+providerIcon(model)+'<span>'+safe(model[1])+'</span>'+icon("down")+'</button>';
+}
+function parameterTrigger(taskMode) {
+  const values=generation[taskMode];
+  if(!values)return "";
+  return '<button type="button" class="dock-control parameter-button" id="parameterPicker" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>'+Object.values(values).join(" · ")+'</span>'+icon("down")+'</button>';
+}
+function modelOptions(taskMode) {
+  const source=taskMode==="chat"?'<p class="model-source">NVIDIA NIM · 对话模型</p>':"";
+  const options=taskMode==="chat"?visibleChatModels():modelCatalog[taskMode];
+  const selected=currentModel(taskMode)[0];
+  return source+'<div class="model-list">'+options.map(model=>
+    '<button type="button" class="model-option" data-model="'+safe(model[0])+'" aria-pressed="'+(model[0]===selected)+'">'+providerIcon(model)+'<span><strong>'+safe(model[1])+'</strong><small>'+safe(model[2])+'</small></span>'+(model[0]===selected?'<span class="model-selected">已选</span>':'')+'</button>'
+  ).join("")+'</div>';
+}
+function ratioPreview(ratio) {
+  const [w,h]=ratio.split(":").map(Number);
+  const scale=Math.min(32/w,24/h);
+  const width=w*scale,height=h*scale;
+  return '<svg class="ratio-preview" width="38" height="30" viewBox="0 0 38 30" aria-hidden="true"><rect x="'+((38-width)/2)+'" y="'+((30-height)/2)+'" width="'+width+'" height="'+height+'" rx="2.5"/></svg>';
+}
+function parameterFields(taskMode) {
+  const values=generation[taskMode];
+  const sections=Object.entries(parameterOptions[taskMode]).map(([id,[name,...options]])=>{
+    const choices=options.map(value=>{
+      const active=values[id]===value;
+      return '<button type="button" class="parameter-option" data-param-key="'+id+'" data-param-value="'+value+'" aria-pressed="'+active+'">'+(id==="ratio"?ratioPreview(value):"")+'<span>'+safe(value)+'</span></button>';
+    }).join("");
+    const custom=id==="seconds"
+      ? '<div class="custom-duration"><label for="customSeconds">自定义时长</label><div><input id="customSeconds" type="number" min="1" max="15" step="1" inputmode="numeric" placeholder="1–15" value="'+(options.includes(values[id])?"":parseInt(values[id],10))+'" aria-describedby="durationError"><span>秒</span></div></div><p class="duration-error" id="durationError" role="alert" hidden>请输入 1–15 之间的整数秒数。</p>'
+      : "";
+    return '<section class="parameter-section parameter-'+id+'"><h3 id="parameterLabel-'+id+'">'+name+'</h3><div class="parameter-choices" role="group" aria-labelledby="parameterLabel-'+id+'">'+choices+'</div>'+custom+'</section>';
+  }).join("");
+  return '<div class="parameter-panel">'+sections+'</div><p class="dialog-note">演示参数，实际选项以接入的模型为准。</p>';
+}
+function readParameterDraft(taskMode){
+  const picked={...generation[taskMode]};
+  dockMenu.querySelectorAll('[data-param-key][aria-pressed="true"]').forEach(button=>{
+    picked[button.dataset.paramKey]=button.dataset.paramValue;
+  });
+  const custom=dockMenu.querySelector("#customSeconds");
+  if(custom&&(custom.value!==""||custom.validity.badInput)){
+    const seconds=custom.valueAsNumber;
+    if(!Number.isInteger(seconds)||seconds<1||seconds>15){
+      dockMenu.querySelector("#durationError").hidden=false;
+      custom.setAttribute("aria-invalid","true");
+      custom.focus();
+      return null;
+    }
+    picked.seconds=seconds+" 秒";
+  }else if(custom&&!dockMenu.querySelector('[data-param-key="seconds"][aria-pressed="true"]')){
+    dockMenu.querySelector("#durationError").hidden=false;
+    custom.setAttribute("aria-invalid","true");
+    custom.focus();
+    return null;
+  }
+  return picked;
+}
+let presetGroup="0";
+let presetSearch="";
+let categorySearch="";
+let presetMedia="image";
+const presetMediaNames={image:"图片提示词库",video:"视频提示词库"};
+const presetDetails=[
+  ["16:9","2K","8 秒","电影感","叙事镜头"],
+  ["4:3","2K","5 秒","商业广告","产品特写"],
+  ["16:9","2K","8 秒","游戏过场","环境光"],
+  ["16:9","2K","5 秒","赛璐珞","生活场景"],
+  ["4:3","2K","8 秒","留白","墨色"],
+  ["16:9","2K","8 秒","未来场景","光影"],
+  ["4:3","2K","8 秒","空间","建筑摄影"],
+  ["3:4","2K","5 秒","自然光","肖像"],
+  ["1:1","1080P","5 秒","食物质感","近景"],
+  ["16:9","2K","8 秒","风景","环境镜头"]
+];
+const videoDirections=[
+  "用连贯的镜头交代场景，再缓慢推进到主体，末尾停留半秒。",
+  "先交代产品轮廓，再切入材质特写，末尾让产品停在画面中心。",
+  "先用广角建立空间，随后跟随主要动作，结尾揭示任务目标。",
+  "用自然的角色小动作和背景位移让场景动起来，保持线条稳定。",
+  "沿画面层次缓慢移动，只让水、雾或树叶轻微变化。",
+  "从环境线索推进至技术装置，让灯光或装置响应形成结尾。",
+  "从入口缓慢移动到主空间，保持竖直线和透视稳定。",
+  "用稳定镜头捕捉一次自然的目光或姿势变化，保持人物一致。",
+  "用一个近镜头记录最关键的动作，让蒸汽或油光自然延续。",
+  "用缓慢横移展现远近层次，保持地平线稳定和环境运动自然。"
+];
+
+function videoPresetRatio(ratio){return ratio==="3:4"?"9:16":ratio==="4:3"?"16:9":ratio}
+function presetChoices() {
+  return '<div class="preset-library-tabs" role="group" aria-label="提示词库类型">'+Object.entries(presetMediaNames).map(([id,name])=>'<button type="button" data-preset-media="'+id+'" aria-pressed="'+(id===presetMedia)+'">'+icon(id)+name+'</button>').join("")+'</div>'
+    + '<div class="preset-searchbar">'+icon("search")+'<input type="search" id="presetSearch" aria-label="搜索提示词库" placeholder="搜索提示词，例如：电影、产品、游戏 CG" autocomplete="off"></div>'
+    + '<div class="preset-library"><aside class="preset-category-pane"><div class="category-searchbar">'+icon("search")+'<input type="search" id="categorySearch" aria-label="搜索分类" placeholder="搜索分类" autocomplete="off"></div><div id="presetCategoryTools"></div><nav class="preset-categories" aria-label="提示词分类" id="presetCategories"></nav></aside>'
+    + '<div class="preset-results" id="presetResults"></div></div>';
+}
+
+function updateCategoryChoices() {
+  const promptQuery=presetSearch.trim();
+  const categories=document.querySelector("#presetCategories");
+  const scroll=categories.scrollTop;
+  const controls=document.querySelector("#presetCategoryTools");
+  const rows=visibleCategories();
+  const allChecked=rows.length>0&&rows.every(item=>selectedCategories.has(item.id));
+  controls.innerHTML='<div class="preset-category-tools"><button type="button" id="newPresetCategory" class="utility-icon" aria-label="新建分类" data-tooltip="新建分类">'+icon("plus")+'</button><button type="button" id="batchPresetCategories" class="utility-icon" aria-label="批量操作" data-tooltip="批量操作" aria-pressed="'+categoryBatch+'">'+icon("batch")+'</button></div>'
+    +(categoryBatch?'<div class="preset-batch-actions"><button type="button" id="selectAllPresetCategories" '+(!rows.length?'disabled':'')+'>'+(allChecked?"取消全选":"全选")+'</button><div class="preset-recycle-control">'
+      +'<button type="button" id="recyclePresetCategories" '+(!selectedCategories.size?'disabled':'')+' aria-label="移入回收站" aria-controls="presetRecycleConfirm" aria-expanded="'+categoryConfirm+'">'+icon("bin")+' '+selectedCategories.size+'</button>'
+      +'<div class="preset-recycle-reveal" id="presetRecycleConfirm" '+(categoryConfirm?'':'inert')+'><button type="button" id="confirmRecyclePresetCategories" aria-label="确认移除 '+selectedCategories.size+' 个分类">确认移除</button></div></div></div>':'');
+  const matches=rows.map(({id,name,builtin})=>{
+    const count=(builtin?presetGroups[Number(id)][3].length:0)+library.prompts.filter(item=>item.media===presetMedia&&item.category===id).length;
+    if(categoryBatch)return '<label class="preset-category-check"><input type="checkbox" data-select-preset-category="'+id+'" '+(selectedCategories.has(id)?'checked':'')+'><span>'+safe(name)+'</span><small>'+count+'</small></label>';
+    return '<button type="button" data-preset-group="'+id+'" aria-pressed="'+(!promptQuery&&id===String(presetGroup))+'"><span>'+safe(name)+'</span><span class="preset-category-count" aria-label="'+count+' 条">'+count+'</span></button>';
+  });
+  const inline=categoryDraft?'<input type="text" id="newCategoryName" placeholder="分类名称，回车保存" aria-label="新分类名称，按回车保存" maxlength="32">':'';
+  const draft=document.querySelector("#newCategoryName")?.value??"";
+  categories.innerHTML=inline+(matches.join("")||(!categoryDraft?'<p class="preset-category-empty">暂无匹配分类</p>':''));
+  if(categoryDraft)document.querySelector("#newCategoryName").value=draft;
+  categories.scrollTop=scroll;
+}
+
+function updatePresetChoices() {
+  const query=presetSearch.trim().toLocaleLowerCase();
+  const terms=query.split(/\s+/).filter(Boolean);
+  const results=document.querySelector("#presetResults");
+  syncPresetGroup();
+  const category=availableCategories().find(item=>item.id===String(presetGroup));
+  const name=category?.name??"提示词";
+  const style=category?.builtin?presetGroups[Number(category.id)][2]:"";
+  const rows=presetGroups.flatMap(([category,,direction,choices],group)=>{
+    if(Object.hasOwn(library.trash,String(group))||(!query&&String(group)!==String(presetGroup)))return [];
+    return choices.map((entry,index)=>({category,direction,entry,group,index})).filter(row=>{
+      const text=[row.category,row.entry,row.direction,...presetDetails[row.group],presetMedia==="video"?videoDirections[row.group]:""].join(" ").toLocaleLowerCase();
+      return terms.every(term=>text.includes(term));
+    });
+  });
+  updateCategoryChoices();
+  const cards=rows.map(({category,entry,group,index})=>{
+    const delimiter=entry.indexOf("：");
+    const [ratio,resolution,duration,...keywords]=presetDetails[group];
+    const aspect=presetMedia==="video"?videoPresetRatio(ratio):ratio;
+    const tags=[category,...keywords].map(tag=>'<span>'+safe(tag)+'</span>').join("");
+    const details=presetMedia==="image"
+      ? '<span title="分辨率">'+icon("pixels")+resolution+'</span>'
+      : '<span title="时长">'+icon("history")+duration+'</span>';
+    return '<article class="preset-option"><div class="preset-tags">'+tags+'</div><h4>'+safe(entry.slice(0,delimiter))+'</h4><p>'+safe(entry.slice(delimiter+1))+(presetMedia==="video"?"。"+safe(videoDirections[group]):"")+'</p>'
+      + '<div class="preset-card-footer"><div class="preset-card-meta"><span title="比例">'+icon("ratio")+aspect+'</span>'+details+'</div><div class="preset-card-actions">'
+      + ['append','use'].map(action=>'<button type="button" data-preset="'+index+'" data-preset-card-group="'+group+'" data-preset-action="'+action+'">'+(action==="append"?icon("plus")+"追加":"使用")+'</button>').join("")
+      + '</div></div></article>';
+  }).join("");
+  const userRows=activeUserPrompts().filter(item=>item.media===presetMedia&&(
+    query?terms.every(term=>[item.title,item.content,...item.tags,allCategories().find(cat=>cat.id===item.category)?.name].join(" ").toLocaleLowerCase().includes(term)):item.category===String(presetGroup)
+  ));
+  const userCards=userRows.map(userPromptCard).join("");
+  const count=rows.length+userRows.length;
+  results.innerHTML='<div class="preset-results-heading"><div><h3>'+safe(query?"搜索结果":name)+'</h3>'+(query||!style?"":'<p>'+safe(style)+'</p>')+'</div><span class="preset-count" role="status">'+count+' 条</span><button type="button" class="dock-control" id="addUserPrompt">'+icon("plus")+'新增提示词</button></div>'
+    +(count?'<div class="preset-options">'+userCards+cards+'</div>':'<p class="preset-no-results">'+(query?"没有匹配的提示词。":"这个分类还没有提示词。")+'</p>');
+  results.scrollTop=0;
+}
+const dockMenu = document.createElement("section");
+dockMenu.id = "dockMenu";
+dockMenu.className = "dock-menu";
+dockMenu.setAttribute("aria-labelledby", "dockMenuTitle");
+dockMenu.hidden = true;
+document.body.append(dockMenu);
+let dockAnchor = null;
+let dockMotion = null;
+const dockReducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const dockTimings = {
+  models:{duration:205, exit:130, offset:8, scale:.965},
+  parameters:{duration:245, exit:150, offset:10, scale:.974},
+  presets:{duration:300, exit:170, offset:13, scale:.981}
+};
+
+function animateDockMenu(opening) {
+  const previous=dockMotion;
+  const current=!opening&&previous ? {
+    opacity:getComputedStyle(dockMenu).opacity,
+    transform:getComputedStyle(dockMenu).transform
+  } : {opacity:1,transform:"none"};
+  previous?.cancel();
+  dockMotion=null;
+  if(dockReducedMotion.matches||typeof dockMenu.animate!=="function"){
+    dockMenu.hidden=!opening;
+    return;
+  }
+  const timing=dockTimings[dockMenu.dataset.kind];
+  const side=dockMenu.dataset.direction==="up"?1:-1;
+  const folded={opacity:0,transform:"translateY("+(side*timing.offset)+"px) scale("+timing.scale+")"};
+  const frames=opening?[folded,{opacity:1,transform:"none"}]:[current,folded];
+  const animation=dockMenu.animate(frames,{
+    duration:opening?timing.duration:timing.exit,
+    easing:opening?"cubic-bezier(.18,.8,.24,1)":"cubic-bezier(.48,0,.85,1)",
+    fill:"both"
+  });
+  dockMotion=animation;
+  animation.finished.then(()=>{
+    if(dockMotion!==animation)return;
+    dockMotion=null;
+    if(!opening)dockMenu.hidden=true;
+    animation.cancel();
+  }).catch(()=>{});
+}
+
+function positionDockMenu() {
+  if (!dockAnchor?.isConnected) return;
+  const preset=dockMenu.dataset.kind === "presets";
+  const rect=(preset?dockAnchor.closest(".composer"):dockAnchor).getBoundingClientRect();
+  const margin=12, gap=8;
+  const preferred=dockMenu.dataset.kind==="parameters"?392:300;
+  const width=preset?rect.width:Math.min(preferred,innerWidth-margin*2);
+  const left=preset?rect.left:Math.min(Math.max(rect.left,margin),innerWidth-width-margin);
+  const above = rect.top - gap - margin;
+  const below = innerHeight - rect.bottom - gap - margin;
+  const opensUp = above >= 210 || above >= below;
+  dockMenu.style.width = width + "px";
+  dockMenu.style.left = left + "px";
+  dockMenu.style.maxHeight = Math.min(preset?545:440, Math.max(0, opensUp ? above : below)) + "px";
+  dockMenu.style.top = opensUp ? "auto" : rect.bottom + gap + "px";
+  dockMenu.style.bottom = opensUp ? innerHeight - rect.top + gap + "px" : "auto";
+  dockMenu.dataset.direction = opensUp ? "up" : "down";
+  const anchorRect=dockAnchor.getBoundingClientRect();
+  const origin=Math.max(12,Math.min(width-12,anchorRect.left+anchorRect.width/2-left));
+  dockMenu.style.transformOrigin=origin+"px "+(opensUp?"bottom":"top");
+}
+
+function closeDockMenu(restoreFocus = false) {
+  if (!dockAnchor) return;
+  const anchor = dockAnchor;
+  dockAnchor = null;
+  anchor.setAttribute("aria-expanded", "false");
+  if (restoreFocus && anchor.isConnected) anchor.focus({preventScroll:true});
+  dockMenu.inert=true;
+  animateDockMenu(false);
+}
+
+function showDockMenu(anchor, kind, title, body, footer="") {
+  if (dockAnchor === anchor) { closeDockMenu(true); return; }
+  closeDockMenu();
+  dockAnchor = anchor;
+  dockMenu.dataset.kind = kind;
+  dockMenu.innerHTML = '<div class="dock-menu-heading"><h2 id="dockMenuTitle">'+title+'</h2><button type="button" class="dock-menu-close" aria-label="收起">×</button></div><div id="dockMenuBody">'+body+'</div>'+footer;
+  positionDockMenu();
+  dockMenu.hidden = false;
+  dockMenu.inert=false;
+  anchor.setAttribute("aria-expanded","true");
+  animateDockMenu(true);
+  if(kind==="presets"){
+    presetSearch="";
+    categorySearch="";
+    categoryDraft=false;categoryBatch=false;categoryConfirm=false;selectedCategories.clear();
+    updatePresetChoices();
+    if(matchMedia("(pointer:fine)").matches)dockMenu.querySelector("#presetSearch").focus({preventScroll:true});
+  }else{
+    (dockMenu.querySelector('[aria-pressed="true"]') || dockMenu.querySelector("select, button"))?.focus({preventScroll:true});
+  }
+}
+
+dockMenu.addEventListener("input",event=>{
+  if(event.target.id==="presetSearch"){
+    presetSearch=event.target.value;
+    updatePresetChoices();
+  }
+  if(event.target.id==="customSeconds"){
+    const custom=event.target;
+    const hasValue=custom.value!==""||custom.validity.badInput;
+    custom.removeAttribute("aria-invalid");
+    dockMenu.querySelector("#durationError").hidden=true;
+    dockMenu.querySelectorAll('[data-param-key="seconds"]').forEach(button=>
+      button.setAttribute("aria-pressed",String(!hasValue&&button.dataset.paramValue===generation.video.seconds))
+    );
+  }
+  if(event.target.id==="categorySearch"){
+    categorySearch=event.target.value;
+    categoryConfirm=false;
+    updateCategoryChoices();
+  }
+});
+window.addEventListener("resize", positionDockMenu);
+window.addEventListener("scroll", positionDockMenu, {passive:true});
+document.addEventListener("click", event => {
+  if (dockAnchor && !event.composedPath().includes(dockMenu) && !event.composedPath().includes(dockAnchor)) closeDockMenu();
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && dockAnchor) {
+    event.preventDefault();
+    closeDockMenu(true);
+  }
+});
+function polishPrompt(value, taskMode) {
+  const text=value.trim();
+  if(taskMode==="chat")return text+"\n\n请先概括我的目标，再按步骤给出可执行的回答。信息不足时指出缺少的条件。";
+  const extras=taskMode==="video"?"请明确场景、主体动作、镜头运动和结尾画面，并保持主体前后连贯。":"请补足主体、环境、光线和构图，保持主体清晰，避免无关文字和背景杂物。";
+  return "创作要求："+text+"\n\n"+extras;
+}

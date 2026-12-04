@@ -1,0 +1,44 @@
+.asset-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:22px}
+.asset-heading p,.asset-status{color:var(--muted);font-size:12px;margin:0}
+.asset-heading .primary{margin-top:4px}
+.asset-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:12px}
+.asset-filters{display:flex;flex-wrap:wrap;gap:3px}
+.asset-filters button{padding:6px 10px;border:1px solid transparent;border-radius:7px;color:var(--muted);font-size:12px}
+.asset-filters button:hover,.asset-filters button[aria-pressed=true]{background:var(--shade);color:var(--mint);border-color:var(--line)}
+#assetSearch{width:min(190px,38vw);background:var(--input);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:7px 9px}
+.asset-status{margin:12px 0 9px}
+.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:13px}
+.managed-asset{padding:0;text-align:left;min-width:0;display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.managed-asset:hover{border-color:var(--mint)}
+.asset-cover{display:block;aspect-ratio:16/10;width:100%;object-fit:cover;background:var(--shade)}
+.asset-record{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted)}
+.asset-record .icon{color:var(--mint)}
+.asset-caption{display:block;padding:10px 11px}
+.asset-caption strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.asset-caption small{display:block;margin-top:4px;color:var(--muted);font-size:11px}
+.asset-empty{color:var(--muted);font-size:13px}
+.asset-detail-action{padding:7px 9px;border-radius:7px;color:var(--muted)}
+.asset-detail-action:hover{background:var(--shade);color:var(--ink)}
+.asset-video{display:block;width:100%;max-height:48vh;border-radius:9px;background:#090d0b}
+@media(max-width:620px){.asset-grid{grid-template-columns:repeat(auto-fill,minmax(138px,1fr))}.asset-heading{gap:8px}.asset-heading .primary{font-size:12px}.asset-toolbar{align-items:flex-start}}
+.shell{--rail-width:72px;--sidebar-width:252px;grid-template-columns:var(--rail-width) var(--sidebar-width) minmax(0,1fr)}
+.workspace-rail{position:sticky;top:0;height:100dvh;padding:19px 8px;background:var(--bg);border-right:1px solid var(--line)}
+.workspace-rail nav{display:grid;gap:7px}
+.workspace-rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:100%;min-height:54px;padding:5px 2px;color:var(--muted);border:1px solid transparent;border-radius:10px;font-size:11px;white-space:nowrap}
+.workspace-rail button .icon{width:19px;height:19px}
+.workspace-rail button:hover{background:var(--shade);color:var(--ink)}
+.workspace-rail button[aria-current="page"]{background:var(--dark);border-color:var(--line);color:var(--mint);font-weight:700}
+@media(max-width:1100px){.shell{--rail-width:64px;--sidebar-width:208px}}
+@media(max-width:620px){.shell{display:grid;grid-template-columns:53px minmax(0,1fr)}.workspace-rail{grid-column:1;grid-row:1/span 2;padding:10px 4px}.workspace-rail button{min-height:47px;font-size:10px}.workspace-rail button .icon{width:17px;height:17px}.shell>.sidebar{grid-column:2;grid-row:1}.shell>div{grid-column:2;grid-row:2;min-width:0}.sidebar .nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.workspace-rail{display:flex;flex-direction:column}
+#workspaceSettings{margin-top:auto}
+.settings-page{max-width:720px}
+.settings-page>.box{margin-top:16px}
+.trash-category{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1px solid var(--line)}
+.trash-category .icon{color:var(--muted)}
+.trash-category small{display:block;margin-top:3px;color:var(--muted);font-size:11px}
+.trash-category .dock-control{margin-left:auto;color:var(--mint)}
+.trash-empty{margin-top:8px}
+.workspace-rail-brand{display:flex;justify-content:center;margin:2px 0 22px}
+.workspace-title{font-size:17px;font-weight:700;line-height:38px;margin-bottom:35px}
+@media(max-width:620px){.workspace-rail-brand{margin:0 0 10px}.workspace-rail-brand .mark{width:32px;height:32px}.sidebar .workspace-title{line-height:32px;font-size:15px}}
