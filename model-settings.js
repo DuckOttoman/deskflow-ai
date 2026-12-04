@@ -30,6 +30,7 @@ function recommendedModelIds(){
   return [...new Set(selected)].filter(id=>modelCatalog.chat.some(row=>row[0]===id));
 }
 function modelPreferences(){
+  if(managedModels)return {visible:modelCatalog.chat.map(row=>row[0]),defaultId:managedModels.defaults.chat};
   const ids=new Set(modelCatalog.chat.map(row=>row[0]));
   const chosen=Array.isArray(savedNvidiaModels?.visible)?savedNvidiaModels.visible.filter(id=>ids.has(id)):[];
   const visible=savedNvidiaModels&&chosen.length?chosen:recommendedModelIds();
@@ -59,6 +60,21 @@ function dynamicModelRow(id) {
 }
 async function loadNvidiaCatalog(){
   if(location.protocol==="file:"){nvidiaCatalogState="bundled";return}
+  try{
+    const response=await fetch("/api/models");
+    const data=response.ok?await response.json():null;
+    if(data?.managed){
+      managedModels=data;
+      for(const mode of ["chat","image","video"]){
+        modelCatalog[mode]=data.models.filter(row=>row.mode===mode).map(row=>[
+          row.id,row.label,row.provider+(row.protocol==="deskflow-chat"?" · 本机转发":row.source==="local"?" · 本地":" · 云端"),row.label[0],"#5b726c"
+        ]);
+        modelChoice[mode]=data.defaults[mode];
+      }
+      render();
+      return;
+    }
+  }catch{}
   try{
     const response=await fetch("/api/chat/models");
     if(!response.ok)throw new Error();
@@ -93,10 +109,15 @@ function settingsCenter(){
   const models=settingsTab==="models";
   return '<section class="settings-center"><header class="settings-header"><h1 class="page-title">设置</h1></header>'
     + '<nav class="settings-nav" aria-label="设置分类">'
-    + [["models","对话模型","tool"],["recycle","回收站","bin"]].map(([id,label,glyph])=>'<button type="button" data-settings-tab="'+id+'" '+(settingsTab===id?'aria-current="page"':'')+'>'+icon(glyph)+label+'</button>').join("")
+    + [["models",managedModels?"模型服务":"对话模型","tool"],["recycle","回收站","bin"]].map(([id,label,glyph])=>'<button type="button" data-settings-tab="'+id+'" '+(settingsTab===id?'aria-current="page"':'')+'>'+icon(glyph)+label+'</button>').join("")
     + '</nav>'+(models?modelSettingsPage():'<section class="settings-recycle"><header class="settings-section-heading"><h2>回收站</h2><p>恢复分类及其提示词，或恢复已删除的对话。</p></header><div class="settings-recycle-grid">'+settingsPage()+conversationTrash()+'</div></section>')+'</section>';
 }
 function modelSettingsPage(){
+  if(managedModels)return '<div class="settings-model-layout">'+[["chat","对话模型"],["image","图片模型"],["video","视频模型"]].map(([mode,label])=>
+    '<section class="settings-surface catalog-surface"><header class="settings-section-heading"><div><h2>'+label+'</h2><p>由服务端管理员配置</p></div></header>'+
+    (modelCatalog[mode].map(row=>'<div class="model-setting-row">'+providerIcon(row)+'<span class="model-setting-name"><strong>'+safe(row[1])+'</strong><small>'+safe(row[2])+'</small></span>'+
+      (row[0]===managedModels.defaults[mode]?'<span>默认</span>':'')+'</div>').join("")||'<p class="empty">尚未配置模型。</p>')+'</section>'
+  ).join("")+'</div>';
   if(!modelSettingsDirty||!modelSettingsDraft)modelSettingsDraft=modelPreferences();
   return '<div class="settings-model-layout"><section class="settings-surface catalog-surface">'
     + '<header class="settings-section-heading"><div><h2>NVIDIA 对话模型</h2><p id="modelCatalogStatus">'+modelCatalogSummary()+'</p></div><span class="settings-count" id="visibleModelCount"></span></header>'

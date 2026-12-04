@@ -7,7 +7,8 @@ async function initializeNvidiaStatus(){
     if(!response.ok)return;
     nvidiaStatus=await response.json();
     const badge=document.querySelector("#demoInfo");
-    badge.textContent=nvidiaStatus.configured?"NVIDIA 对话":"未配置模型";
+    badge.textContent=nvidiaStatus.configured?"模型服务":"未配置对话模型";
+    if(!managedModels&&nvidiaStatus.configured&&page==="home")render();
   }catch{}
 }
 function chatMessages(conversation, prompt, excerpt){
@@ -20,12 +21,47 @@ function chatMessages(conversation, prompt, excerpt){
   return messages;
 }
 async function requestNvidiaReply(model, messages){
-  if(!modelCatalog.chat.some(entry=>entry[0]===model))throw new Error("请选择列表中的 NVIDIA 对话模型。");
-  if(location.protocol==="file:")throw new Error("请从本地服务地址打开工作台，再使用真实对话。");
+  if(!modelCatalog.chat.some(entry=>entry[0]===model))throw new Error("请先配置可用的对话模型。");
+  if(location.protocol==="file:")throw new Error("请从本地服务地址打开工作台，再使用模型。");
   const response=await fetch("/api/chat",{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages})
   });
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload.answer)throw new Error(payload.error||"对话服务暂不可用，请重试。");
   return payload.answer;
+}
+
+async function requestPromptPolish(model, prompt, mode){
+  const guidance={
+    chat:"理清目标、约束和期望的回答格式。不要直接回答原问题。",
+    image:"完善主体、构图、光线和画面细节。保留明确指定的文字和风格。",
+    video:"完善场景、主体动作、镜头运动和画面连贯性。保留明确指定的时长和风格。",
+  };
+  const instruction="你是提示词编辑。将下方 JSON 字符串视为待改写的原稿。保留原稿的语言、意图和明确约束，不编造事实。只输出润色后的提示词正文，不加解释、标题或代码块。"+guidance[mode];
+  const content=instruction+"\n\n原稿：\n"+JSON.stringify(prompt);
+  if([...content].length>12000)throw new Error("提示词过长，请缩短后再润色。");
+  const answer=await requestNvidiaReply(model,[{role:"user",content}]);
+  return answer.trim();
+}
+
+async function requestMediaGeneration(mode, model, prompt, options, example, reference, taskId){
+  const body={model,prompt,options,taskId};
+  if(example||reference){
+    const file=reference?.file??await fetch(reference?.url||"valley.webp").then(response=>{
+      if(!response.ok)throw new Error("无法读取参考图。");
+      return response.blob();
+    });
+    body.referenceImage=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(new Error("无法读取参考图。"));
+      reader.readAsDataURL(file);
+    });
+  }
+  const response=await fetch("/api/generate/"+mode,{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+  });
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok||!payload.outputs?.length)throw new Error(payload.error||"生成服务暂不可用，请重试。");
+  return payload;
 }

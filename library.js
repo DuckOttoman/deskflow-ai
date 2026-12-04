@@ -91,7 +91,7 @@ function saveUserPrompt(event){
 function useUserPrompt(prompt,append){
   if(!append&&page==="assets"){page="home";$("#dialog").close()}
   draft=append&&draft.trim()?draft+"\n\n"+prompt.content:prompt.content;
-  if(!append){
+  if(!append&&availableTool(prompt.media)){
     mode=prompt.media;
     generation[mode].ratio=prompt.ratio;
     if(mode==="image")generation.image.resolution=prompt.resolution;

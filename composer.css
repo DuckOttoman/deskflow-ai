@@ -6,6 +6,7 @@
 .composer.composer-dock{padding:13px;box-shadow:0 10px 35px #03080620;border-radius:16px}
 .composer-input-row{display:flex;align-items:flex-start;gap:17px;padding:2px 2px 8px;min-height:76px}
 .composer-input-row textarea{flex:1;min-width:0;min-height:94px;padding:9px 5px 0;resize:none}
+.reference-slot[hidden]{display:none}
 .reference-slot{position:relative;flex:none;margin:5px 4px 4px 4px}
 .reference-card{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;width:80px;height:80px;padding:0;border:1px dashed color-mix(in srgb,var(--mint) 50%,var(--line));background:var(--shade);border-radius:13px;transform:rotate(-8deg);transition:transform 260ms cubic-bezier(.2,.8,.25,1.15),border-color 160ms ease,color 160ms ease;color:var(--muted);overflow:hidden}
 .reference-card:hover,.reference-card:focus-visible,.reference-slot:focus-within .reference-card{transform:rotate(0);border-color:var(--mint);color:var(--mint)}

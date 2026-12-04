@@ -1,4 +1,14 @@
 :root{--bg:#0d1312;--side:#111916;--panel:#18221e;--line:#2b3832;--ink:#f0f4ec;--muted:#acbcb2;--mint:#c3efbc;--dark:#26392b}
+.splitrow>.section,.rail .box{min-width:0}
+.recent-tasks .activity button{min-width:0;padding-block:9px}
+.recent-task-copy{flex:1;min-width:0}
+.recent-task-copy strong,.recent-task-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-tasks .chev,.rail .job .tag{flex:none}
+.rail .job>span:first-child{flex:1;min-width:0}
+.generation-queue .job{min-width:0;gap:6px;padding-block:8px}
+.generation-queue .job-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.generation-queue .tag{white-space:nowrap}
+@media(min-width:621px){.splitrow:has(.recent-tasks){grid-template-columns:minmax(0,1fr) minmax(0,min(44%,460px))}}
 .shell{grid-template-columns:208px minmax(0,1fr)}
 .sidebar{padding:25px 15px 18px}.brand{margin-bottom:35px}.mark{width:38px;height:38px;border-radius:12px}.brand small{margin-top:2px}.nav button[aria-current=page]{background:#27382d;box-shadow:inset 2px 0 #c3efbc}.nav button{padding-block:12px}
 .top{height:66px;padding-inline:28px}.top button{border-radius:20px;background:#18231c;padding:7px 12px;color:#c7d9cb}.top button::before{content:"";height:6px;width:6px;border-radius:50%;background:var(--mint)}.container{padding:25px 28px 38px;max-width:1650px}.layout{grid-template-columns:minmax(0,1fr) 277px;gap:20px}

@@ -1,0 +1,127 @@
+{
+  "defaults": {
+    "chat": "local-chat",
+    "image": "seedream",
+    "video": "seedance"
+  },
+  "models": [
+    {
+      "id": "anima-local",
+      "mode": "image",
+      "label": "Anima · 本地 Forge Neo",
+      "provider": "Forge Neo",
+      "source": "local",
+      "protocol": "forge-txt2img",
+      "endpoint": "http://127.0.0.1:7861/sdapi/v1/txt2img",
+      "model": "active-checkpoint"
+    },
+    {
+      "id": "forge-local",
+      "mode": "image",
+      "label": "Stable Diffusion Forge",
+      "provider": "Forge",
+      "source": "local",
+      "protocol": "forge-txt2img",
+      "endpoint": "http://127.0.0.1:7860/sdapi/v1/txt2img",
+      "forgeHires": true,
+      "model": "active-checkpoint"
+    },
+    {
+      "id": "local-chat",
+      "mode": "chat",
+      "label": "本地对话模型",
+      "provider": "Ollama",
+      "source": "local",
+      "protocol": "openai-chat",
+      "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+      "model": "replace-with-installed-model"
+    },
+    {
+      "id": "seedream",
+      "mode": "image",
+      "label": "豆包 Seedream 5.5",
+      "provider": "火山方舟",
+      "source": "cloud",
+      "protocol": "ark-seedream",
+      "endpoint": "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+      "model": "doubao-seedream-5-5-261028",
+      "keyEnv": "ARK_API_KEY"
+    },
+    {
+      "id": "muse-image",
+      "mode": "image",
+      "label": "Muse Image",
+      "provider": "Meta",
+      "source": "cloud",
+      "protocol": "meta-muse-image",
+      "endpoint": "https://api.meta.ai/v1/images/generations",
+      "model": "muse-image-1.0",
+      "keyEnv": "META_MODEL_API_KEY"
+    },
+    {
+      "id": "seedance",
+      "mode": "video",
+      "label": "豆包 Seedance 2.5",
+      "provider": "火山方舟",
+      "source": "cloud",
+      "protocol": "ark-seedance",
+      "endpoint": "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks",
+      "model": "doubao-seedance-2-5-260628",
+      "keyEnv": "ARK_API_KEY"
+    },
+    {
+      "id": "local-video",
+      "mode": "video",
+      "label": "本地视频模型",
+      "provider": "本地适配服务",
+      "source": "local",
+      "protocol": "media-json",
+      "endpoint": "http://127.0.0.1:8780/generate/video",
+      "model": "replace-with-installed-video-model"
+    },
+    {
+      "id": "wan-image",
+      "mode": "image",
+      "label": "通义万相 2.7 图片",
+      "provider": "阿里云百炼",
+      "source": "cloud",
+      "protocol": "dashscope-wan-image",
+      "endpoint": "https://replace-with-workspace-id.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+      "model": "wan2.7-image",
+      "keyEnv": "DASHSCOPE_API_KEY"
+    },
+    {
+      "id": "wan-image-pro",
+      "mode": "image",
+      "label": "通义万相 2.7 图片 Pro",
+      "provider": "阿里云百炼",
+      "source": "cloud",
+      "protocol": "dashscope-wan-image",
+      "endpoint": "https://replace-with-workspace-id.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+      "model": "wan2.7-image-pro",
+      "keyEnv": "DASHSCOPE_API_KEY"
+    },
+    {
+      "id": "wan-t2v",
+      "mode": "video",
+      "label": "通义万相 2.7 文生视频",
+      "provider": "阿里云百炼",
+      "source": "cloud",
+      "protocol": "dashscope-wan-t2v",
+      "endpoint": "https://replace-with-workspace-id.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+      "model": "wan2.7-t2v",
+      "keyEnv": "DASHSCOPE_API_KEY"
+    },
+    {
+      "id": "wan-i2v",
+      "mode": "video",
+      "label": "通义万相 2.7 首帧生视频",
+      "provider": "阿里云百炼",
+      "source": "cloud",
+      "protocol": "dashscope-wan-i2v",
+      "endpoint": "https://replace-with-workspace-id.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+      "model": "wan2.7-i2v",
+      "keyEnv": "DASHSCOPE_API_KEY"
+    }
+  ]
+}

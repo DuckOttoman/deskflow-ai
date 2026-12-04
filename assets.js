@@ -31,10 +31,11 @@ const assetTypes = new Set(["image/png","image/jpeg","image/webp","video/mp4","v
 const exampleAsset = {id:"valley",name:"云谷观测站",kind:"image",url:"valley.webp",example:true};
 const assetFilters = [["all","全部"],["image","图片"],["video","视频"],["job","生成记录"],["prompt","提示词"]];
 let localAssets=[], assetFilter="all", assetQuery="", assetLoad="读取本地资产…";
+const generatedMedia=new Map();
 
 function activeAssets(){
-  const jobs=lists().filter(job=>["image","video"].includes(job.mode)&&job.status==="演示完成").map(job=>({
-    id:job.id,name:job.title,kind:job.mode,job:true
+  const jobs=lists().filter(job=>["image","video"].includes(job.mode)&&["演示完成","已生成"].includes(job.status)).map(job=>({
+    id:job.id,name:job.title,kind:job.mode,job:true,generated:job.status==="已生成"
   }));
   const prompts=activeUserPrompts().map(prompt=>({id:prompt.id,name:prompt.title,kind:"prompt",prompt}));
   return [exampleAsset,...localAssets,...prompts,...jobs];
@@ -43,10 +44,10 @@ function formatAssetSize(bytes){
   return bytes>=1024*1024?(bytes/(1024*1024)).toFixed(1)+" MB":Math.max(1,Math.round(bytes/1024))+" KB";
 }
 function assetCardMarkup(asset){
-  const cover=asset.prompt?'<div class="asset-cover asset-record">'+icon("book")+'<span>'+ (asset.prompt.media==="video"?"视频提示词":"图片提示词")+'</span></div>':asset.job?'<div class="asset-cover asset-record">'+icon(asset.kind)+'<span>演示记录</span></div>':
+  const cover=asset.prompt?'<div class="asset-cover asset-record">'+icon("book")+'<span>'+ (asset.prompt.media==="video"?"视频提示词":"图片提示词")+'</span></div>':asset.job?'<div class="asset-cover asset-record">'+icon(asset.kind)+'<span>'+(asset.generated?"生成结果":"演示记录")+'</span></div>':
     asset.kind==="video"?'<div class="asset-cover asset-record">'+icon("video")+'<span>视频</span></div>':
     '<img class="asset-cover" loading="lazy" src="'+safe(asset.url)+'" alt="">';
-  const meta=asset.prompt?"自建提示词":asset.example?"示例素材":asset.job?"前端演示 · 无媒体文件":formatAssetSize(asset.file.size)+" · 本地文件";
+  const meta=asset.prompt?"自建提示词":asset.example?"示例素材":asset.job?(asset.generated?"模型生成":"前端演示 · 无媒体文件"):formatAssetSize(asset.file.size)+" · 本地文件";
   return '<button type="button" class="managed-asset" data-asset-id="'+safe(asset.id)+'">'+cover+'<span class="asset-caption"><strong>'+safe(asset.name)+'</strong><small>'+meta+'</small></span></button>';
 }
 function renderAssetGrid(){
@@ -73,18 +74,21 @@ function showAsset(id){
     ?'<img class="preview-image" src="'+safe(asset.url)+'" alt="'+safe(asset.name)+'">'
     :'<video class="asset-video" controls playsinline preload="metadata" src="'+safe(asset.url)+'"></video>';
   const actions=(asset.example?"":'<button type="button" class="asset-detail-action" data-rename-asset="'+safe(id)+'">重命名</button><button type="button" class="asset-detail-action" data-delete-asset="'+safe(id)+'">移除</button>')+
-    (asset.kind==="image"?'<button type="button" class="primary" data-use-asset="'+safe(id)+'">用作参考图</button>':close);
+    (asset.kind==="image"&&availableTool("image")?'<button type="button" class="primary" data-use-asset="'+safe(id)+'">用作参考图</button>':close);
   openDialog(asset.name,preview,actions);
 }
 async function loadAssets(){
   try{
     for(const item of await assetStore.all()){
+      if(item.outputs){generatedMedia.set(item.id,item.outputs);continue}
       localAssets.push({...item,url:URL.createObjectURL(item.file)});
     }
     localAssets.sort((a,b)=>b.created-a.created);
     assetLoad="";
   }catch{assetLoad="当前浏览器未开放本地资产存储";}
   renderAssetGrid();
+  const current=currentConversation();
+  if(current)state.jobs.filter(job=>job.conversation===current.id&&job.status==="已生成").forEach(refreshGenerationAnswer);
 }
 async function importAssets(files){
   let accepted=0, skipped=0;
@@ -125,10 +129,10 @@ document.addEventListener("click",event=>{
   if(data.assetId)showAsset(data.assetId);
   if(data.useAsset){
     const asset=activeAssets().find(item=>item.id===data.useAsset);
-    if(!asset||asset.kind!=="image"||asset.job)return;
+    if(!asset||asset.kind!=="image"||asset.job||!availableTool("image"))return;
     clearReference();
     if(asset.example)sourceAsset=true;
-    else referenceImage={name:asset.name,url:URL.createObjectURL(asset.file)};
+    else referenceImage={name:asset.name,url:URL.createObjectURL(asset.file),file:asset.file};
     mode="image";
     page="home";
     $("#dialog").close();

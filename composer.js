@@ -9,25 +9,16 @@ const modelCatalog = {
     ["muse","Muse Glimmer 30B","Meta","∞","#087bc9"],
     ["qwen","Qwen 3.5 122B","阿里云","Q","#7950ce"]
   ],
-  image: [
-    ["seedream","Seedream","字节跳动 Seed","S","#3e6cc5"],
-    ["gpt-image","GPT Image","OpenAI","◉","#24785e"],
-    ["wan-image","通义万相","阿里云","W","#7950ce"],
-    ["flux","FLUX","Black Forest Labs","F","#85924f"]
-  ],
-  video: [
-    ["seedance","Seedance","字节跳动 Seed","S","#3e6cc5"],
-    ["kling","可灵 Kling","快手","K","#ce733f"],
-    ["wan-video","通义万相","阿里云","W","#7950ce"],
-    ["veo","Veo","Google","G","#3973d2"]
-  ]
+  image: [],
+  video: []
 };
+let managedModels=null;
 const resolutions=["分辨率","480P","720P","1080P","2K","4K"];
 const parameterOptions = {
   image:{ratio:["比例","1:1","16:9","9:16","4:3","3:4"],resolution:resolutions,format:["格式","PNG","JPG","WebP"],count:["数量","1","2","3","4"]},
   video:{ratio:["比例","16:9","9:16","1:1"],resolution:resolutions,format:["格式","MP4","WebM"],count:["数量","1","2","3","4"],seconds:["时长","5 秒","10 秒","15 秒"]}
 };
-const modelChoice = {chat:"nemotron",image:"seedream",video:"seedance"};
+const modelChoice = {chat:"nemotron",image:null,video:null};
 const generation = {
   image:{ratio:"1:1",resolution:"1080P",format:"PNG",count:"1"},
   video:{ratio:"16:9",resolution:"720P",format:"MP4",count:"1",seconds:"5 秒"}
@@ -37,30 +28,73 @@ const providerAssets = {
   "wan-image":"qwen-color","wan-video":"qwen-color",kling:"kling-color",flux:"flux"
 };
 function providerIcon(model) {
-  const asset=providerAssets[model[0]];
-  const image=asset?'<img src="model-icons/'+asset+'.svg" alt="">':model[3];
+  const asset=!managedModels&&Object.hasOwn(providerAssets,model[0])?providerAssets[model[0]]:null;
+  const image=asset?'<img src="model-icons/'+asset+'.svg" alt="">':safe(model[3]);
   return '<span class="provider-icon'+(asset?' provider-logo':'')+'" aria-hidden="true" style="--provider:'+model[4]+'">'+image+'</span>';
 }
 function currentModel(taskMode) {
+  if(taskMode==="chat"&&!managedModels&&!nvidiaStatus.configured)return undefined;
   const options=taskMode==="chat"?visibleChatModels():modelCatalog[taskMode];
   return options.find(model=>model[0]===modelChoice[taskMode])||options[0];
 }
+function availableTool(taskMode){
+  return taskMode==="chat"||Boolean(managedModels&&modelCatalog[taskMode]?.length);
+}
 function modelSelector(taskMode) {
   const model=currentModel(taskMode);
+  if(!model)return '<button type="button" class="dock-control" disabled>未配置模型</button>';
   return '<button type="button" class="dock-control" id="modelPicker" aria-controls="dockMenu" aria-expanded="false" aria-label="选择模型，当前 '+safe(model[1])+'">'+providerIcon(model)+'<span>'+safe(model[1])+'</span>'+icon("down")+'</button>';
 }
 function parameterTrigger(taskMode) {
   const values=generation[taskMode];
   if(!values)return "";
-  return '<button type="button" class="dock-control parameter-button" id="parameterPicker" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>'+Object.values(values).join(" · ")+'</span>'+icon("down")+'</button>';
+  const summary=Object.keys(activeParameterOptions(taskMode)).map(key=>values[key]);
+  if(activeManagedModel(taskMode)?.protocol==="dashscope-wan-i2v")summary.unshift("首帧比例");
+  return '<button type="button" class="dock-control parameter-button" id="parameterPicker" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>'+summary.join(" · ")+'</span>'+icon("down")+'</button>';
 }
 function modelOptions(taskMode) {
-  const source=taskMode==="chat"?'<p class="model-source">NVIDIA NIM · 对话模型</p>':"";
+  const source=managedModels?'<p class="model-source">管理员配置的模型</p>':taskMode==="chat"?'<p class="model-source">NVIDIA NIM · 对话模型</p>':"";
   const options=taskMode==="chat"?visibleChatModels():modelCatalog[taskMode];
-  const selected=currentModel(taskMode)[0];
+  const selected=currentModel(taskMode)?.[0];
   return source+'<div class="model-list">'+options.map(model=>
     '<button type="button" class="model-option" data-model="'+safe(model[0])+'" aria-pressed="'+(model[0]===selected)+'">'+providerIcon(model)+'<span><strong>'+safe(model[1])+'</strong><small>'+safe(model[2])+'</small></span>'+(model[0]===selected?'<span class="model-selected">已选</span>':'')+'</button>'
   ).join("")+'</div>';
+}
+function activeManagedModel(taskMode){
+  return managedModels?.models.find(row=>row.id===currentModel(taskMode)?.[0]);
+}
+function activeParameterOptions(taskMode){
+  const options=parameterOptions[taskMode];
+  const model=activeManagedModel(taskMode);
+  const protocol=model?.protocol;
+  if(protocol==="forge-txt2img")return {...options,resolution:["分辨率","720P","1080P"],format:["格式","跟随 Forge"]};
+  if(protocol==="dashscope-wan-image"){
+    const resolution=["分辨率","2K","1K"];
+    if(model.supports4k&&!referenceImage&&!sourceAsset)resolution.push("4K");
+    return {...options,resolution,format:["格式","PNG"]};
+  }
+  if(protocol==="dashscope-wan-t2v"||protocol==="dashscope-wan-i2v"){
+    const video={...options,resolution:["分辨率","720P","1080P"],format:["格式","MP4"],count:["数量","1"]};
+    if(protocol==="dashscope-wan-i2v")delete video.ratio;
+    return video;
+  }
+  if(protocol==="ark-seedream")return {...options,resolution:["分辨率","1080P","2K"],format:["格式","PNG","JPG"],count:["数量","1"]};
+  if(protocol==="ark-seedance")return {...options,resolution:["分辨率","720P","480P","1080P"],format:["格式","MP4"],count:["数量","1"]};
+  if(protocol==="meta-muse-image")return {...options,resolution:["分辨率","自动"]};
+  return options;
+}
+function minimumVideoDuration(taskMode){
+  const protocol=activeManagedModel(taskMode)?.protocol;
+  if(protocol==="ark-seedance")return 4;
+  if(protocol==="dashscope-wan-t2v"||protocol==="dashscope-wan-i2v")return 2;
+  return 1;
+}
+function normalizeGenerationOptions(taskMode){
+  if(!generation[taskMode])return;
+  for(const [key,[,...allowed]] of Object.entries(activeParameterOptions(taskMode))){
+    if(key!=="seconds"&&!allowed.includes(generation[taskMode][key]))generation[taskMode][key]=allowed[0];
+  }
+  if(taskMode==="video"&&parseInt(generation.video.seconds,10)<minimumVideoDuration(taskMode))generation.video.seconds="5 秒";
 }
 function ratioPreview(ratio) {
   const [w,h]=ratio.split(":").map(Number);
@@ -70,17 +104,18 @@ function ratioPreview(ratio) {
 }
 function parameterFields(taskMode) {
   const values=generation[taskMode];
-  const sections=Object.entries(parameterOptions[taskMode]).map(([id,[name,...options]])=>{
+  const minimum=minimumVideoDuration(taskMode);
+  const sections=Object.entries(activeParameterOptions(taskMode)).map(([id,[name,...options]])=>{
     const choices=options.map(value=>{
       const active=values[id]===value;
       return '<button type="button" class="parameter-option" data-param-key="'+id+'" data-param-value="'+value+'" aria-pressed="'+active+'">'+(id==="ratio"?ratioPreview(value):"")+'<span>'+safe(value)+'</span></button>';
     }).join("");
     const custom=id==="seconds"
-      ? '<div class="custom-duration"><label for="customSeconds">自定义时长</label><div><input id="customSeconds" type="number" min="1" max="15" step="1" inputmode="numeric" placeholder="1–15" value="'+(options.includes(values[id])?"":parseInt(values[id],10))+'" aria-describedby="durationError"><span>秒</span></div></div><p class="duration-error" id="durationError" role="alert" hidden>请输入 1–15 之间的整数秒数。</p>'
+      ? '<div class="custom-duration"><label for="customSeconds">自定义时长</label><div><input id="customSeconds" type="number" min="'+minimum+'" max="15" step="1" inputmode="numeric" placeholder="'+minimum+'–15" value="'+(options.includes(values[id])?"":parseInt(values[id],10))+'" aria-describedby="durationError"><span>秒</span></div></div><p class="duration-error" id="durationError" role="alert" hidden>请输入 '+minimum+'–15 之间的整数秒数。</p>'
       : "";
     return '<section class="parameter-section parameter-'+id+'"><h3 id="parameterLabel-'+id+'">'+name+'</h3><div class="parameter-choices" role="group" aria-labelledby="parameterLabel-'+id+'">'+choices+'</div>'+custom+'</section>';
   }).join("");
-  return '<div class="parameter-panel">'+sections+'</div><p class="dialog-note">演示参数，实际选项以接入的模型为准。</p>';
+  return '<div class="parameter-panel">'+sections+'</div><p class="dialog-note">'+(managedModels?"实际支持的参数由所选模型决定。":"演示参数，实际选项以接入的模型为准。")+'</p>';
 }
 function readParameterDraft(taskMode){
   const picked={...generation[taskMode]};
@@ -90,7 +125,7 @@ function readParameterDraft(taskMode){
   const custom=dockMenu.querySelector("#customSeconds");
   if(custom&&(custom.value!==""||custom.validity.badInput)){
     const seconds=custom.valueAsNumber;
-    if(!Number.isInteger(seconds)||seconds<1||seconds>15){
+    if(!Number.isInteger(seconds)||seconds<Number(custom.min)||seconds>15){
       dockMenu.querySelector("#durationError").hidden=false;
       custom.setAttribute("aria-invalid","true");
       custom.focus();
@@ -334,9 +369,3 @@ document.addEventListener("keydown", event => {
     closeDockMenu(true);
   }
 });
-function polishPrompt(value, taskMode) {
-  const text=value.trim();
-  if(taskMode==="chat")return text+"\n\n请先概括我的目标，再按步骤给出可执行的回答。信息不足时指出缺少的条件。";
-  const extras=taskMode==="video"?"请明确场景、主体动作、镜头运动和结尾画面，并保持主体前后连贯。":"请补足主体、环境、光线和构图，保持主体清晰，避免无关文字和背景杂物。";
-  return "创作要求："+text+"\n\n"+extras;
-}

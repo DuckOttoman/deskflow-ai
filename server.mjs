@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { loadModelRegistry, callModel, callChatModel, generateModel, generationBody, mediaOutputs, translateForgePrompt } from './model-registry.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const iconDirectory = join(root, 'model-icons');
@@ -50,9 +51,9 @@ function send(response, status, body, type = 'application/json; charset=utf-8') 
   response.end(data);
 }
 
-async function readJson(request) {
+async function readJson(request, limit = maxRequest) {
   const length = Number(request.headers['content-length']);
-  if (!Number.isSafeInteger(length) || length < 1 || length > maxRequest) {
+  if (!Number.isSafeInteger(length) || length < 1 || length > limit) {
     request.resume();
     throw new Error('Invalid body length');
   }
@@ -88,7 +89,18 @@ async function serveAsset(response, path) {
   }
 }
 
-export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fetch } = {}) {
+export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fetch, registry = null, fetchModel = globalThis.fetch } = {}) {
+  const activeGenerations = new Map();
+  const activeForgeEndpoints = new Set();
+  const pendingForgeCleanup = new Set();
+
+  async function clearForgeMemory(entry) {
+    const progressUrl = new URL('progress?skip_current_image=true', entry.endpoint);
+    const progress = await callModel({ ...entry, endpoint: progressUrl.href }, undefined, fetchModel, AbortSignal.timeout(3000));
+    if (progress?.state?.job_count > 0) throw new Error('Forge 正在处理其他任务。');
+    const unloadUrl = new URL('unload-checkpoint', entry.endpoint);
+    await callModel({ ...entry, endpoint: unloadUrl.href }, {}, fetchModel, AbortSignal.timeout(30000));
+  }
   let catalog = { models: [], live: false };
   let expires = 0;
   let pendingCatalog;
@@ -135,7 +147,7 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
   }
 
   async function handleChat(request, response) {
-    if (!apiKey) return send(response, 503, { error: '本地服务未配置 NVIDIA API 密钥。' });
+    if (!apiKey && !registry) return send(response, 503, { error: '本地服务未配置 NVIDIA API 密钥。' });
     const type = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
     if (type !== 'application/json') return send(response, 415, { error: '请选择 JSON 请求格式。' });
 
@@ -147,6 +159,17 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     }
     const messages = chatMessages(payload?.messages);
     const key = payload?.model;
+    if (registry) {
+      const entry = registry.entries.get(key);
+      if (!messages || entry?.mode !== 'chat') return send(response, 400, { error: '对话模型或消息格式无效。' });
+      try {
+        const content = await callChatModel(entry, messages, fetchModel);
+        if (typeof content !== 'string' || !content.trim()) throw new Error('模型未返回可显示的正文。');
+        return send(response, 200, { answer: content.trim(), model: entry.id });
+      } catch (error) {
+        return send(response, 502, { error: error.message });
+      }
+    }
     let model;
     if (messages && typeof key === 'string') {
       if (Object.hasOwn(featured, key)) model = featured[key];
@@ -179,6 +202,117 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     send(response, 200, { answer: content.trim(), model });
   }
 
+  async function handleGeneration(request, response, mode) {
+    if (!registry) return send(response, 503, { error: '管理员尚未配置生成模型。' });
+    if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+      return send(response, 415, { error: '请选择 JSON 请求格式。' });
+    }
+    let entry, payload, body;
+    try {
+      payload = await readJson(request, 17 * 1024 * 1024);
+      entry = registry.entries.get(payload?.model);
+      const prompt = payload?.prompt;
+      const reference = payload?.referenceImage;
+      if (payload?.taskId !== undefined && (typeof payload.taskId !== 'string' || !/^[\w-]{1,100}$/.test(payload.taskId))) {
+        throw new Error('任务编号无效。');
+      }
+      if (entry?.mode !== mode || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000 ||
+          (reference !== undefined && (typeof reference !== 'string' ||
+            !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(reference)))) {
+        throw new Error('模型、提示词或参考图无效。');
+      }
+      body = generationBody(entry, prompt.trim(), payload.options, reference);
+      if (!body) throw new Error('生成参数无效。');
+    } catch (error) {
+      return send(response, 400, { error: error instanceof SyntaxError ? '请求格式无效。' : error.message });
+    }
+    const taskId = payload.taskId;
+    const forge = entry.protocol === 'forge-txt2img';
+    const forgeHost = forge ? new URL(entry.endpoint).origin : null;
+    if ((taskId && activeGenerations.has(taskId)) || (forge && activeForgeEndpoints.has(forgeHost))) {
+      return send(response, 409, { error: '此生成任务或 Forge 服务已有任务运行。' });
+    }
+    const task = { entry, phase: forge ? 'translating' : 'generating', progress: 0, stage: null };
+    if (taskId) activeGenerations.set(taskId, task);
+    if (forge) activeForgeEndpoints.add(forgeHost);
+    try {
+      let translatedPrompt;
+      if (forge) {
+        if (entry.keyEnv && !entry.key) return send(response, 503, { error: 'Forge 尚未配置访问凭据。' });
+        const translator = registry.entries.get(registry.publicCatalog.defaults.chat);
+        if (!translator) return send(response, 503, { error: '请先配置默认对话模型，用于转译 Forge 生图提示词。' });
+        if (pendingForgeCleanup.has(forgeHost)) {
+          task.phase = 'cleaning';
+          try {
+            await clearForgeMemory(entry);
+            pendingForgeCleanup.delete(forgeHost);
+          } catch {
+            return send(response, 503, { error: 'Forge 尚未完成上一批任务的缓存清理，请稍后重试。' });
+          }
+          task.phase = 'translating';
+        }
+        translatedPrompt = await translateForgePrompt(translator, body.prompt, fetchModel);
+        body.prompt = translatedPrompt.positive;
+        body.negative_prompt = translatedPrompt.negative;
+      }
+      task.phase = 'generating';
+      const result = await generateModel(entry, body, fetchModel);
+      let cleanupWarning;
+      if (forge) {
+        task.phase = 'cleaning';
+        pendingForgeCleanup.add(forgeHost);
+        try {
+          await clearForgeMemory(entry);
+          pendingForgeCleanup.delete(forgeHost);
+        } catch {
+          cleanupWarning = '图片已生成，Forge 缓存未能清理。下次生成前会重试。';
+        }
+      }
+      const outputs = mediaOutputs(result, mode, payload.options.format);
+      const dimensions = forge ? {
+        width: body.hr_resize_x ?? body.width, height: body.hr_resize_y ?? body.height, sampler: body.sampler_name,
+        ...(body.enable_hr ? {
+          baseWidth: body.width, baseHeight: body.height, upscale: body.hr_scale,
+          upscaler: body.hr_upscaler, denoising: body.denoising_strength,
+        } : {}),
+      } : undefined;
+      return send(response, 200, { outputs, ...(translatedPrompt ? { translatedPrompt, dimensions } : {}),
+        ...(cleanupWarning ? { cleanupWarning } : {}) });
+    } catch (error) {
+      return send(response, 502, { error: error.message });
+    } finally {
+      if (taskId) activeGenerations.delete(taskId);
+      if (forge) activeForgeEndpoints.delete(forgeHost);
+    }
+  }
+
+  async function handleGenerationProgress(response, taskId) {
+    const task = activeGenerations.get(taskId);
+    if (!task) return send(response, 404, { error: '没有正在运行的任务。' });
+    if (task.entry.protocol !== 'forge-txt2img' || task.phase !== 'generating') {
+      return send(response, 200, { phase: task.phase, progress: null });
+    }
+    try {
+      const endpoint = new URL('progress?skip_current_image=true', task.entry.endpoint);
+      const progress = await callModel({ ...task.entry, endpoint: endpoint.href }, undefined, fetchModel, AbortSignal.timeout(2000));
+      if (typeof progress?.progress === 'number' && Number.isFinite(progress.progress)) {
+        task.progress = Math.max(task.progress, Math.min(0.99, progress.progress));
+      }
+      if (task.entry.forgeHires && progress?.state?.job_count === 2) {
+        const { job_no: job, sampling_step: step, sampling_steps: steps } = progress.state;
+        if (job === 1) task.stage = 'redrawing';
+        else if (job === 0 && task.stage !== 'redrawing') {
+          if (steps > 0 && step >= steps - 1) task.stage = 'upscaling';
+          else if (!task.stage) task.stage = 'sampling';
+        }
+      }
+    } catch {
+      // The timeline can keep the loading animation up while Forge is unavailable.
+    }
+    const phase = task.phase === 'generating' ? task.stage || task.phase : task.phase;
+    return send(response, 200, { phase, progress: task.progress || null });
+  }
+
   const server = createServer(async (request, response) => {
     const { host, origin } = request.headers;
     const { port } = server.address();
@@ -195,6 +329,8 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     try {
       if (request.method === 'POST') {
         if (path === '/api/chat') return await handleChat(request, response);
+        if (path === '/api/generate/image') return await handleGeneration(request, response, 'image');
+        if (path === '/api/generate/video') return await handleGeneration(request, response, 'video');
         return send(response, 404, { error: '接口不存在。' });
       }
       if (request.method !== 'GET') {
@@ -202,9 +338,14 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
         return send(response, 405, { error: '请求方法不受支持。' });
       }
       if (path === '/api/chat/status') {
-        return send(response, 200, { configured: Boolean(apiKey), models: Object.keys(featured) });
+        const models = registry ? registry.publicCatalog.models.filter(row => row.mode === 'chat').map(row => row.id) : Object.keys(featured);
+        return send(response, 200, { configured: registry ? models.length > 0 : Boolean(apiKey), models });
       }
+      if (path === '/api/models') return send(response, 200, { managed: Boolean(registry), ...registry?.publicCatalog });
+      const progress = /^\/api\/generate\/progress\/([\w-]{1,100})$/.exec(path);
+      if (progress) return await handleGenerationProgress(response, progress[1]);
       if (path === '/api/chat/models') {
+        if (registry) return send(response, 200, { featured: {}, models: [], live: false });
         return send(response, 200, { featured, ...await getCatalog() });
       }
       await serveAsset(response, path);
@@ -220,6 +361,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { values } = parseArgs({ options: { port: { type: 'string', default: '8765' } } });
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口须为 1–65535。');
-  const server = createDeskflowServer({ apiKey: process.env.NVIDIA_API_KEY?.trim() });
+  let registry;
+  try { registry = await loadModelRegistry(); }
+  catch { console.error('无法加载 models.local.json，请检查 JSON 格式及模型配置。'); process.exit(1); }
+  const server = createDeskflowServer({ apiKey: process.env.NVIDIA_API_KEY?.trim(), registry });
   server.listen(port, '127.0.0.1', () => console.log(`Deskflow: http://127.0.0.1:${port}/`));
 }
