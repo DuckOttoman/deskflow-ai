@@ -20,7 +20,7 @@ const featured = {
   qwen: 'qwen/qwen3.5-122b-a10b',
 };
 const publicFiles = new Set([
-  'index.html', 'workskop.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
+  'index.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
   'assets.css', 'conversations.css', 'themes.js', 'composer.js', 'presets.js',
   'vendor/markdown-it.min.js', 'vendor/katex.min.js', 'vendor/texmath.js',
   'library.js', 'assets.js', 'conversations.js', 'nvidia-chat.js', 'model-settings.js',
@@ -76,6 +76,10 @@ function chatMessages(messages) {
 }
 
 async function serveAsset(response, path) {
+  if (path === '/workskop.html' || path === '/workshop.html') {
+    response.writeHead(302, { Location: '/' });
+    return response.end();
+  }
   const name = path.slice(1) || 'index.html';
   const isIcon = /^model-icons\/[^/\\]+\.svg$/.test(name);
   const missing = () => send(response, 404, { error: '页面不存在。' });

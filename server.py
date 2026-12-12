@@ -26,7 +26,7 @@ MODELS = {
     "qwen": "qwen/qwen3.5-122b-a10b",
 }
 PUBLIC_FILES = {
-    "index.html", "workskop.html", "valley.webp", "studio.css", "themes.css", "composer.css",
+    "index.html", "valley.webp", "studio.css", "themes.css", "composer.css",
     "assets.css", "conversations.css", "themes.js", "composer.js",
     "presets.js", "library.js", "assets.js", "conversations.js", "nvidia-chat.js", "model-settings.js",
 }
@@ -128,6 +128,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "只允许本机访问。"})
             return
         path = unquote(urlsplit(self.path).path).lstrip("/") or "index.html"
+        if path in ("workskop.html", "workshop.html"):
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.end_headers()
+            return
         if path == "api/chat/status":
             self.send_json(200, {"configured": bool(self.server.api_key), "models": list(MODELS)})
             return
