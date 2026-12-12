@@ -1,5 +1,7 @@
 # 栖序 Deskflow
 
+启动后可选择[经典工作台](http://127.0.0.1:8765/)或[新版创作空间](http://127.0.0.1:8765/workskop.html)。在同一浏览器和同一地址下，两种布局共享本地记录。切换前请等待当前任务完成，再刷新目标页面。
+
 ## 启动本地 NVIDIA 对话服务
 
 需要 Node.js 20.6 或更新版本。服务仅监听本机，无需安装 npm 依赖。
@@ -33,7 +35,7 @@ npm start
 | `ark-seedream` | 火山方舟 Seedream 5.5 文生图和参考图生成 | 支持单张 PNG/JPG，1080P 和 2K 档。按比例计算实际宽高。 |
 | `ark-seedance` | 火山方舟 Seedance 2.5 文生视频和首帧生视频 | 后端提交任务并查询结果。支持单条 MP4 和 4–15 秒。使用首帧时按参考图自动适配比例。 |
 | `meta-muse-image` | Meta Muse Image 文生图和参考图编辑 | 使用后端 `META_MODEL_API_KEY`。比例可选，实际分辨率由模型决定。有参考图时调用同源 `/images/edits`。 |
-| `forge-txt2img` | 本地 Stable Diffusion Forge / Forge Neo 文生图 | 启动 Forge 时开启 `--api`，将端点指向其 `/sdapi/v1/txt2img`。提交时由默认对话模型将单段描述拆成正向和反向提示词。图片格式跟随 Forge 的输出设置。 |
+| `forge-txt2img` | 本地 Stable Diffusion Forge / Forge Neo 文生图和图生图 | 配置端点 `/sdapi/v1/txt2img`，有参考图时自动改走同一服务的 `/sdapi/v1/img2img`，重绘幅度默认 0.60。默认对话模型只转译文字，参考图交给 Forge。图片格式跟随 Forge。 |
 | `dashscope-wan-image` | 通义万相 2.7 / 2.7 Pro 文生图和参考图编辑 | PNG，1K 或 2K，每次 1–4 张。万相 2.7 Pro 的纯文生图可选择 4K。 |
 | `dashscope-wan-t2v` / `dashscope-wan-i2v` | 通义万相 2.7 文生视频和首帧生视频 | 单条 MP4，720P 或 1080P，2–15 秒。首帧生视频的比例跟随参考图。服务端以 15 秒间隔查询任务，等待超时时保留任务编号供查询。 |
 | `media-json` | 厂商或本地图片、视频 | POST JSON，包含 `model`、`prompt`、`ratio`、`resolution`、`format`、`count`，视频附带 `seconds`，有参考图时附带 `referenceImage` 数据 URL。返回 `{"outputs":[{"url":"https://example.com/result.mp4"}]}`，图片也可返回 `b64_json`。 |

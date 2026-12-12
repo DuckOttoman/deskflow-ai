@@ -26,7 +26,7 @@ MODELS = {
     "qwen": "qwen/qwen3.5-122b-a10b",
 }
 PUBLIC_FILES = {
-    "index.html", "valley.webp", "studio.css", "themes.css", "composer.css",
+    "index.html", "workskop.html", "valley.webp", "studio.css", "themes.css", "composer.css",
     "assets.css", "conversations.css", "themes.js", "composer.js",
     "presets.js", "library.js", "assets.js", "conversations.js", "nvidia-chat.js", "model-settings.js",
 }
@@ -68,19 +68,31 @@ def get_catalog(server):
     return server.model_catalog, available
 
 
-def completion(key, model, messages):
+def completion(key, model, messages, stream_handler=None):
     options = {
         "model": model, "messages": messages, "max_tokens": 2048,
-        "temperature": 0.4, "stream": False,
+        "temperature": 0.4, "stream": stream_handler is not None,
     }
     if model == MODELS["nemotron"]:
         options["chat_template_kwargs"] = {"enable_thinking": False}
     data = json.dumps(options).encode()
     request = Request(ENDPOINT, data=data, headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json",
-        "Accept": "application/json",
+        "Accept": "text/event-stream" if stream_handler else "application/json",
     })
     with build_opener(NoRedirect()).open(request, timeout=75) as response:
+        if stream_handler and response.headers.get_content_type() == "text/event-stream":
+            stream_handler.send_response(200)
+            stream_handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            stream_handler.send_header("Cache-Control", "no-store")
+            stream_handler.end_headers()
+            try:
+                for line in response:
+                    stream_handler.wfile.write(line)
+                    stream_handler.wfile.flush()
+            except OSError:
+                pass
+            return None
         payload = json.load(response)
     choices = payload.get("choices") or []
     content = choices[0].get("message", {}).get("content") if choices else None
@@ -174,7 +186,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "模型或消息格式无效，请缩短输入后重试。"})
             return
         try:
-            answer = completion(self.server.api_key, model, messages)
+            answer = completion(self.server.api_key, model, messages, self if payload.get("stream") is True else None)
+            if answer is None:
+                return
             self.send_json(200, {"answer": answer, "model": model})
         except HTTPError as error:
             messages = {

@@ -1,5 +1,17 @@
 :root{--bg:#0d1312;--side:#111916;--panel:#18221e;--line:#2b3832;--ink:#f0f4ec;--muted:#acbcb2;--mint:#c3efbc;--dark:#26392b}
 .splitrow>.section,.rail .box{min-width:0}
+.splitrow:has(.recent-assets){--shelf-row-height:56px}
+.recent-assets .sectionhead,.recent-tasks .sectionhead{min-height:28px}
+.recent-shelf{min-height:calc(3 * var(--shelf-row-height) + 1px);min-width:0}
+.recent-asset-list{border-top:1px solid var(--line)}
+.recent-asset-list .recent-empty{border-top:0}
+.recent-assets .recent-asset,.recent-tasks .activity button{height:var(--shelf-row-height);padding:6px 5px}
+.recent-asset{display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left;border-bottom:1px solid var(--line)}
+.recent-asset:hover,.recent-asset:focus-visible{background:var(--shade)}
+.recent-asset>.icon{width:15px;height:15px;color:var(--muted)}
+.recent-asset-thumb{display:grid;place-items:center;flex:0 0 52px;height:36px;border-radius:6px;overflow:hidden;background:var(--shade);color:var(--muted)}
+.recent-asset-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.recent-asset .recent-task-copy small{margin-top:3px;font-size:11px;color:var(--muted)}
 .recent-tasks .activity button{min-width:0;padding-block:9px}
 .recent-task-copy{flex:1;min-width:0}
 .recent-task-copy strong,.recent-task-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

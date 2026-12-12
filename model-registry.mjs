@@ -9,6 +9,11 @@ const protocols = {
   video: ['media-json', 'ark-seedance', 'dashscope-wan-t2v', 'dashscope-wan-i2v'],
 };
 
+export function reasoningLevels(entry) {
+  return entry?.protocol === 'openai-chat' && entry.model === 'qwen3.8-flash'
+    ? ['none', 'low', 'medium', 'xhigh'] : [];
+}
+
 export function modelRegistry(config, env = process.env) {
   const entries = new Map();
   const defaults = {};
@@ -53,6 +58,7 @@ export function modelRegistry(config, env = process.env) {
       defaults,
       models: available.map(({ id, mode, label, provider, source, protocol, model }) => ({
         id, mode, label, provider, source, protocol,
+        ...(reasoningLevels({protocol, model}).length ? { reasoningLevels: reasoningLevels({protocol, model}) } : {}),
         ...(protocol === 'dashscope-wan-image' ? { supports4k: isWanImagePro(model) } : {}),
       })),
     },
@@ -88,7 +94,8 @@ export async function callModel(entry, body, request = globalThis.fetch, signal 
 
 export async function generateModel(entry, body, request) {
   if (entry.protocol === 'forge-txt2img') {
-    const result = await callModel(entry, body, request);
+    const endpoint = body.init_images ? new URL('img2img', entry.endpoint).href : entry.endpoint;
+    const result = await callModel({ ...entry, endpoint }, body, request);
     if (!Array.isArray(result?.images)) throw new Error('Forge 没有返回图片。');
     return { outputs: result.images.slice(0, body.batch_size).map(b64_json => ({ b64_json })) };
   }
@@ -122,7 +129,7 @@ export async function generateModel(entry, body, request) {
   throw new Error('等待 Seedance 视频任务超时，任务可能仍在方舟运行。');
 }
 
-export async function callChatModel(entry, messages, request) {
+export async function callChatModel(entry, messages, request, reasoningEffort) {
   const legacy = entry.protocol === 'deskflow-chat';
   if (legacy) {
     const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
@@ -132,7 +139,7 @@ export async function callChatModel(entry, messages, request) {
     }
   }
   const result = await callModel(entry, {
-    model: entry.model, messages, ...(!legacy ? { max_tokens: 2048, stream: false } : {}),
+    model: entry.model, messages, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}), ...(!legacy ? { max_tokens: 2048, stream: false } : {}),
   }, request);
   return legacy ? result?.answer : result?.choices?.[0]?.message?.content;
 }
@@ -199,21 +206,29 @@ export function generationBody(entry, prompt, options, referenceImage) {
   if (!format || !Number.isInteger(count) || count < 1 || count > 4 || !ratios.includes(options?.ratio) ||
       !resolution || (entry.mode === 'video' && (seconds < 1 || seconds > 15))) return null;
   if (entry.protocol === 'forge-txt2img') {
-    if (referenceImage) throw new Error('此 Forge 适配支持文生图，请先移除参考图。');
     if (!['720P', '1080P'].includes(options.resolution)) throw new Error('Forge 文生图支持 720P 或 1080P 档。');
     const [horizontal, vertical] = options.ratio.split(':').map(Number);
     const pixels = options.resolution === '720P' ? 1280 * 720 : 1920 * 1080;
     const width = Math.round(Math.sqrt(pixels * horizontal / vertical) / 64) * 64;
     const height = Math.round(Math.sqrt(pixels * vertical / horizontal) / 64) * 64;
-    return {
+    const request = {
       prompt, width, height, sampler_name: 'Euler a',
       batch_size: count, n_iter: 1, send_images: true, save_images: false,
+      ...(entry.forgeHires ? { scheduler: 'Automatic', steps: 23, cfg_scale: 5 } : {}),
+      ...(entry.model !== 'active-checkpoint' ? { override_settings: { sd_model_checkpoint: entry.model } } : {}),
+    };
+    if (referenceImage) {
+      const strength = options.denoising === undefined ? 0.6 : Number(options.denoising);
+      if (!Number.isFinite(strength) || strength < 0.1 || strength > 0.95) {
+        throw new Error('图生图重绘幅度须在 0.10 到 0.95 之间。');
+      }
+      return { ...request, init_images: [referenceImage], resize_mode: 1, denoising_strength: strength };
+    }
+    return {
+      ...request,
       ...(entry.forgeHires ? {
         width: Math.round(width / forgeHiresScale / 8) * 8,
         height: Math.round(height / forgeHiresScale / 8) * 8,
-        scheduler: 'Automatic',
-        steps: 23,
-        cfg_scale: 5,
         enable_hr: true,
         denoising_strength: 0.6,
         hr_upscaler: 'R-ESRGAN 4x+ Anime6B',
@@ -225,7 +240,6 @@ export function generationBody(entry, prompt, options, referenceImage) {
         hr_resize_x: width,
         hr_resize_y: height,
       } : {}),
-      ...(entry.model !== 'active-checkpoint' ? { override_settings: { sd_model_checkpoint: entry.model } } : {}),
     };
   }
   if (entry.protocol === 'dashscope-wan-image') {

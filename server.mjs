@@ -1,9 +1,10 @@
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadModelRegistry, callModel, callChatModel, generateModel, generationBody, mediaOutputs, translateForgePrompt } from './model-registry.mjs';
+import { loadModelRegistry, reasoningLevels, callModel, callChatModel, generateModel, generationBody, mediaOutputs, translateForgePrompt } from './model-registry.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const iconDirectory = join(root, 'model-icons');
@@ -19,8 +20,9 @@ const featured = {
   qwen: 'qwen/qwen3.5-122b-a10b',
 };
 const publicFiles = new Set([
-  'index.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
+  'index.html', 'workskop.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
   'assets.css', 'conversations.css', 'themes.js', 'composer.js', 'presets.js',
+  'vendor/markdown-it.min.js', 'vendor/katex.min.js', 'vendor/texmath.js',
   'library.js', 'assets.js', 'conversations.js', 'nvidia-chat.js', 'model-settings.js',
 ]);
 const mimeTypes = {
@@ -63,12 +65,12 @@ async function readJson(request, limit = maxRequest) {
 }
 
 function chatMessages(messages) {
-  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 21 ||
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 41 ||
       messages.at(-1)?.role !== 'user') return null;
   if (!messages.every(message =>
     ['user', 'assistant'].includes(message?.role) &&
     typeof message.content === 'string' && message.content.length >= 1 &&
-    [...message.content].length <= 12000
+    message.content.length <= 64000
   )) return null;
   return messages.map(({ role, content }) => ({ role, content }));
 }
@@ -81,7 +83,7 @@ async function serveAsset(response, path) {
   const file = join(root, name);
   try {
     const resolved = await realpath(file);
-    if (dirname(resolved) !== (isIcon ? iconDirectory : root)) return missing();
+    if (dirname(resolved) !== (isIcon ? iconDirectory : name.startsWith('vendor/') ? join(root, 'vendor') : root)) return missing();
     send(response, 200, await readFile(resolved), mimeTypes[extname(name)]);
   } catch (error) {
     if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) return missing();
@@ -146,6 +148,44 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     return pendingCatalog;
   }
 
+  async function streamChat(response, entry, body, fetchUpstream) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
+    const abort = () => controller.abort();
+    response.once('close', abort);
+    try {
+      const upstream = await fetchUpstream(entry.endpoint, {
+        method: 'POST', redirect: 'manual', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+          ...(entry.key ? { Authorization: 'Bearer ' + entry.key } : {}) },
+        body: JSON.stringify({...body, stream:true})
+      });
+      if (!upstream.ok) {
+        await upstream.body?.cancel();
+        return send(response, 502, {error:'模型服务返回 HTTP ' + upstream.status});
+      }
+      if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
+        const data = await upstream.json();
+        const answer = data.answer ?? data.choices?.[0]?.message?.content;
+        if (!answer?.trim()) throw new Error();
+        return send(response, 200, {answer});
+      }
+      response.writeHead(200, {'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store'});
+      response.flushHeaders();
+      for await (const chunk of upstream.body) {
+        timer.refresh();
+        if (!response.write(chunk)) await once(response,'drain',{signal:controller.signal});
+      }
+      response.end();
+    } catch {
+      if (!response.destroyed && !response.headersSent) return send(response,502,{error:'模型连接中断或超时。'});
+      response.destroy();
+    } finally {
+      clearTimeout(timer);
+      response.off('close',abort);
+    }
+  }
+
   async function handleChat(request, response) {
     if (!apiKey && !registry) return send(response, 503, { error: '本地服务未配置 NVIDIA API 密钥。' });
     const type = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
@@ -153,17 +193,27 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
 
     let payload;
     try {
-      payload = await readJson(request);
+      payload = await readJson(request, 1024 * 1024);
     } catch {
       return send(response, 400, { error: '模型或消息格式无效，请缩短输入后重试。' });
     }
     const messages = chatMessages(payload?.messages);
     const key = payload?.model;
+    const effort = payload?.reasoning_effort;
+    if (effort !== undefined && !reasoningLevels(registry?.entries.get(key)).includes(effort)) {
+      return send(response, 400, { error: '当前模型不支持所选的推理强度。' });
+    }
     if (registry) {
       const entry = registry.entries.get(key);
       if (!messages || entry?.mode !== 'chat') return send(response, 400, { error: '对话模型或消息格式无效。' });
+      if (payload.stream === true) {
+        if (entry.keyEnv && !entry.key) return send(response,503,{error:'模型缺少密钥。'});
+        const options = entry.protocol === 'deskflow-chat' ? {} : {max_tokens:entry.model === 'qwen3.8-flash' ? 16384 : 2048};
+        if (effort) options.reasoning_effort = effort;
+        return streamChat(response, entry, {model:entry.model,messages,...options}, fetchModel);
+      }
       try {
-        const content = await callChatModel(entry, messages, fetchModel);
+        const content = await callChatModel(entry, messages, fetchModel, effort);
         if (typeof content !== 'string' || !content.trim()) throw new Error('模型未返回可显示的正文。');
         return send(response, 200, { answer: content.trim(), model: entry.id });
       } catch (error) {
@@ -179,6 +229,9 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
 
     const options = { model, messages, max_tokens: 2048, temperature: 0.4, stream: false };
     if (model === featured.nemotron) options.chat_template_kwargs = { enable_thinking: false };
+    if (payload.stream === true) {
+      return streamChat(response,{endpoint:nvidiaBase+'/chat/completions',key:apiKey},options,fetchNvidia);
+    }
     let upstream;
     try {
       upstream = await nvidia('/chat/completions', 75000, {
@@ -232,7 +285,10 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     if ((taskId && activeGenerations.has(taskId)) || (forge && activeForgeEndpoints.has(forgeHost))) {
       return send(response, 409, { error: '此生成任务或 Forge 服务已有任务运行。' });
     }
-    const task = { entry, phase: forge ? 'translating' : 'generating', progress: 0, stage: null };
+    const task = {
+      entry, phase: forge ? 'translating' : 'generating', progress: 0,
+      stage: body.init_images ? 'reference-redraw' : null, hires: Boolean(body.enable_hr),
+    };
     if (taskId) activeGenerations.set(taskId, task);
     if (forge) activeForgeEndpoints.add(forgeHost);
     try {
@@ -271,6 +327,7 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
       const outputs = mediaOutputs(result, mode, payload.options.format);
       const dimensions = forge ? {
         width: body.hr_resize_x ?? body.width, height: body.hr_resize_y ?? body.height, sampler: body.sampler_name,
+        ...(body.init_images ? { referenceRedraw: true, denoising: body.denoising_strength } : {}),
         ...(body.enable_hr ? {
           baseWidth: body.width, baseHeight: body.height, upscale: body.hr_scale,
           upscaler: body.hr_upscaler, denoising: body.denoising_strength,
@@ -298,7 +355,7 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
       if (typeof progress?.progress === 'number' && Number.isFinite(progress.progress)) {
         task.progress = Math.max(task.progress, Math.min(0.99, progress.progress));
       }
-      if (task.entry.forgeHires && progress?.state?.job_count === 2) {
+      if (task.hires && progress?.state?.job_count === 2) {
         const { job_no: job, sampling_step: step, sampling_steps: steps } = progress.state;
         if (job === 1) task.stage = 'redrawing';
         else if (job === 0 && task.stage !== 'redrawing') {

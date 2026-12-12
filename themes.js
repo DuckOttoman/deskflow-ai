@@ -32,8 +32,8 @@
   document.querySelector(".top-actions").append(panel);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
-  let mode = saved.mode === "light" ? "light" : "dark";
-  let current = palettes.find(p => p[0] === saved.palette) || palettes[0];
+  let mode = saved.mode === "dark" ? "dark" : "light";
+  let current = palettes.find(p => p[0] === saved.palette) || palettes.find(p => p[0] === "jade");
   const icon = path => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
   const swatch = p => p[mode === "light" ? 4 : 3];
   toggle.querySelector(".mode-symbol").innerHTML =

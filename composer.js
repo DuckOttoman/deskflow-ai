@@ -14,13 +14,14 @@ const modelCatalog = {
 };
 let managedModels=null;
 const resolutions=["分辨率","480P","720P","1080P","2K","4K"];
+const redrawOptions=["重绘幅度","0.30","0.45","0.60","0.75","0.90"];
 const parameterOptions = {
   image:{ratio:["比例","1:1","16:9","9:16","4:3","3:4"],resolution:resolutions,format:["格式","PNG","JPG","WebP"],count:["数量","1","2","3","4"]},
   video:{ratio:["比例","16:9","9:16","1:1"],resolution:resolutions,format:["格式","MP4","WebM"],count:["数量","1","2","3","4"],seconds:["时长","5 秒","10 秒","15 秒"]}
 };
 const modelChoice = {chat:"nemotron",image:null,video:null};
 const generation = {
-  image:{ratio:"1:1",resolution:"1080P",format:"PNG",count:"1"},
+  image:{ratio:"1:1",resolution:"1080P",format:"PNG",count:"1",denoising:"0.60"},
   video:{ratio:"16:9",resolution:"720P",format:"MP4",count:"1",seconds:"5 秒"}
 };
 const providerAssets = {
@@ -45,10 +46,33 @@ function modelSelector(taskMode) {
   if(!model)return '<button type="button" class="dock-control" disabled>未配置模型</button>';
   return '<button type="button" class="dock-control" id="modelPicker" aria-controls="dockMenu" aria-expanded="false" aria-label="选择模型，当前 '+safe(model[1])+'">'+providerIcon(model)+'<span>'+safe(model[1])+'</span>'+icon("down")+'</button>';
 }
+const reasoningLabels = { auto:"模型默认", none:"关闭思考", low:"低", medium:"中", xhigh:"超高" };
+const reasoningByModel = new Map();
+function selectedEffort(modelId) {
+  const value = reasoningByModel.get(modelId);
+  const model = managedModels?.models.find(row => row.id === modelId);
+  return model?.reasoningLevels?.includes(value) ? value : undefined;
+}
+function reasoningButton(){
+  const model=activeManagedModel("chat");
+  if(!model?.reasoningLevels?.length)return "";
+  const label=reasoningLabels[selectedEffort(model.id) || "auto"];
+  return '<button type="button" id="reasoningPicker" class="dock-control" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>推理强度 · '+label+'</span>'+icon("down")+'</button>';
+}
+function openReasoningMenu(anchor){
+  const model=activeManagedModel("chat");
+  if(!model?.reasoningLevels?.length)return;
+  const selected=selectedEffort(model.id) || "auto";
+  const options=["auto",...model.reasoningLevels].map(value=>
+    '<button type="button" class="model-option" data-effort="'+value+'" aria-pressed="'+(selected===value)+'">'+reasoningLabels[value]+'</button>'
+  );
+  showDockMenu(anchor,"reasoning","推理强度",'<div class="model-list">'+options.join("")+'</div>');
+}
 function parameterTrigger(taskMode) {
+  if(taskMode==="chat")return reasoningButton();
   const values=generation[taskMode];
   if(!values)return "";
-  const summary=Object.keys(activeParameterOptions(taskMode)).map(key=>values[key]);
+  const summary=Object.keys(activeParameterOptions(taskMode)).map(key=>key==="denoising"?"重绘 "+values[key]:values[key]);
   if(activeManagedModel(taskMode)?.protocol==="dashscope-wan-i2v")summary.unshift("首帧比例");
   return '<button type="button" class="dock-control parameter-button" id="parameterPicker" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>'+summary.join(" · ")+'</span>'+icon("down")+'</button>';
 }
@@ -67,7 +91,8 @@ function activeParameterOptions(taskMode){
   const options=parameterOptions[taskMode];
   const model=activeManagedModel(taskMode);
   const protocol=model?.protocol;
-  if(protocol==="forge-txt2img")return {...options,resolution:["分辨率","720P","1080P"],format:["格式","跟随 Forge"]};
+  if(protocol==="forge-txt2img")return {...options,resolution:["分辨率","720P","1080P"],format:["格式","跟随 Forge"],
+    ...(referenceImage||sourceAsset?{denoising:redrawOptions}:{})};
   if(protocol==="dashscope-wan-image"){
     const resolution=["分辨率","2K","1K"];
     if(model.supports4k&&!referenceImage&&!sourceAsset)resolution.push("4K");
@@ -113,7 +138,8 @@ function parameterFields(taskMode) {
     const custom=id==="seconds"
       ? '<div class="custom-duration"><label for="customSeconds">自定义时长</label><div><input id="customSeconds" type="number" min="'+minimum+'" max="15" step="1" inputmode="numeric" placeholder="'+minimum+'–15" value="'+(options.includes(values[id])?"":parseInt(values[id],10))+'" aria-describedby="durationError"><span>秒</span></div></div><p class="duration-error" id="durationError" role="alert" hidden>请输入 '+minimum+'–15 之间的整数秒数。</p>'
       : "";
-    return '<section class="parameter-section parameter-'+id+'"><h3 id="parameterLabel-'+id+'">'+name+'</h3><div class="parameter-choices" role="group" aria-labelledby="parameterLabel-'+id+'">'+choices+'</div>'+custom+'</section>';
+    const hint=id==="denoising"?'<p class="dialog-note">值越低，越接近参考图。</p>':"";
+    return '<section class="parameter-section parameter-'+id+'"><h3 id="parameterLabel-'+id+'">'+name+'</h3><div class="parameter-choices" role="group" aria-labelledby="parameterLabel-'+id+'">'+choices+'</div>'+custom+hint+'</section>';
   }).join("");
   return '<div class="parameter-panel">'+sections+'</div><p class="dialog-note">'+(managedModels?"实际支持的参数由所选模型决定。":"演示参数，实际选项以接入的模型为准。")+'</p>';
 }
@@ -251,7 +277,8 @@ const dockReducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const dockTimings = {
   models:{duration:205, exit:130, offset:8, scale:.965},
   parameters:{duration:245, exit:150, offset:10, scale:.974},
-  presets:{duration:300, exit:170, offset:13, scale:.981}
+  presets:{duration:300, exit:170, offset:13, scale:.981},
+  assets:{duration:245, exit:145, offset:10, scale:.98}
 };
 
 function animateDockMenu(opening) {
@@ -266,7 +293,7 @@ function animateDockMenu(opening) {
     dockMenu.hidden=!opening;
     return;
   }
-  const timing=dockTimings[dockMenu.dataset.kind];
+  const timing=dockTimings[dockMenu.dataset.kind] ?? dockTimings.models;
   const side=dockMenu.dataset.direction==="up"?1:-1;
   const folded={opacity:0,transform:"translateY("+(side*timing.offset)+"px) scale("+timing.scale+")"};
   const frames=opening?[folded,{opacity:1,transform:"none"}]:[current,folded];
@@ -287,17 +314,19 @@ function animateDockMenu(opening) {
 function positionDockMenu() {
   if (!dockAnchor?.isConnected) return;
   const preset=dockMenu.dataset.kind === "presets";
-  const rect=(preset?dockAnchor.closest(".composer"):dockAnchor).getBoundingClientRect();
+  const assetPicker=dockMenu.dataset.kind === "assets";
+  const fullWidth=preset||assetPicker;
+  const rect=(fullWidth?dockAnchor.closest(".composer"):dockAnchor).getBoundingClientRect();
   const margin=12, gap=8;
   const preferred=dockMenu.dataset.kind==="parameters"?392:300;
-  const width=preset?rect.width:Math.min(preferred,innerWidth-margin*2);
-  const left=preset?rect.left:Math.min(Math.max(rect.left,margin),innerWidth-width-margin);
+  const width=fullWidth?rect.width:Math.min(preferred,innerWidth-margin*2);
+  const left=fullWidth?rect.left:Math.min(Math.max(rect.left,margin),innerWidth-width-margin);
   const above = rect.top - gap - margin;
   const below = innerHeight - rect.bottom - gap - margin;
-  const opensUp = above >= 210 || above >= below;
+  const opensUp = assetPicker || above >= 210 || above >= below;
   dockMenu.style.width = width + "px";
   dockMenu.style.left = left + "px";
-  dockMenu.style.maxHeight = Math.min(preset?545:440, Math.max(0, opensUp ? above : below)) + "px";
+  dockMenu.style.maxHeight = Math.min(preset?545:assetPicker?408:440, Math.max(0, opensUp ? above : below)) + "px";
   dockMenu.style.top = opensUp ? "auto" : rect.bottom + gap + "px";
   dockMenu.style.bottom = opensUp ? innerHeight - rect.top + gap + "px" : "auto";
   dockMenu.dataset.direction = opensUp ? "up" : "down";
@@ -333,6 +362,9 @@ function showDockMenu(anchor, kind, title, body, footer="") {
     categoryDraft=false;categoryBatch=false;categoryConfirm=false;selectedCategories.clear();
     updatePresetChoices();
     if(matchMedia("(pointer:fine)").matches)dockMenu.querySelector("#presetSearch").focus({preventScroll:true});
+  }else if(kind==="assets"){
+    if(matchMedia("(pointer:fine)").matches)dockMenu.querySelector("#composerAssetSearch").focus({preventScroll:true});
+    else dockMenu.querySelector(".dock-menu-close").focus({preventScroll:true});
   }else{
     (dockMenu.querySelector('[aria-pressed="true"]') || dockMenu.querySelector("select, button"))?.focus({preventScroll:true});
   }

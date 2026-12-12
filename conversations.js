@@ -82,6 +82,12 @@ function conversationId(){
 function initializeConversations(){
   let interrupted=false;
   for(const job of state.jobs){
+    if(job.status==="回复中"){
+      job.status="回复中断";
+      job.error="页面已重新加载。";
+      interrupted=true;
+      continue;
+    }
     if(job.status!=="生成中")continue;
     job.status="生成中断";
     job.answer="页面已重新加载，无法继续接收这次生成的结果。";
@@ -139,8 +145,16 @@ function updateConversationSidebar(){
     return [item.title,item.category,...state.jobs.filter(job=>job.conversation===item.id).map(job=>job.prompt||job.result)].join(" ").toLocaleLowerCase().includes(query);
   }).sort((a,b)=>b.updated-a.updated);
   const scroll=list.scrollTop;
+  const today=new Date();
+  today.setHours(0,0,0,0);
+  const yesterday=new Date(today);
+  yesterday.setDate(yesterday.getDate()-1);
+  let previousGroup="";
   list.innerHTML=rows.slice(0,sidebarLimit).map(item=>{
-    return '<div class="conversation-row"><div class="conversation-row-inner"><button type="button" class="conversation-entry" data-open-conversation="'+item.id+'" '+(item.id===activeConversation&&page==="home"?'aria-current="true"':'')+'>'+icon("chat")+'<span><strong class="conversation-title" title="'+safe(item.title)+'"><span>'+safe(item.title)+'</span></strong>'+(item.category?'<small>'+safe(item.category)+'</small>':'')+'</span></button><button type="button" class="conversation-more" data-conversation-menu="'+item.id+'" aria-label="'+safe(item.title)+'的操作" aria-controls="conversationActions" aria-expanded="false">···</button></div></div>';
+    const group=item.updated>=today.getTime()?"今天":item.updated>=yesterday.getTime()?"昨天":"更早";
+    const heading=group===previousGroup?"":'<h3 class="conversation-period">'+group+'</h3>';
+    previousGroup=group;
+    return heading+'<div class="conversation-row"><div class="conversation-row-inner"><button type="button" class="conversation-entry" data-open-conversation="'+item.id+'" '+(item.id===activeConversation&&page==="home"?'aria-current="true"':'')+'>'+icon("chat")+'<span><strong class="conversation-title" title="'+safe(item.title)+'"><span>'+safe(item.title)+'</span></strong>'+(item.category?'<small>'+safe(item.category)+'</small>':'')+'</span></button><button type="button" class="conversation-more" data-conversation-menu="'+item.id+'" aria-label="'+safe(item.title)+'的操作" aria-controls="conversationActions" aria-expanded="false">···</button></div></div>';
   }).join("")||'<p class="conversation-empty">'+(query?"没有匹配的对话。":conversationView==="archived"?"还没有归档对话。":"开始新对话后会显示在这里。")+'</p>';
   if(rows.length>sidebarLimit)list.insertAdjacentHTML("beforeend",'<button type="button" class="older-conversations" id="loadOlderConversations">加载更多对话</button>');
   list.scrollTop=scroll;
@@ -163,8 +177,28 @@ function conversationTimeline(item){
     +(messages.length>limit?'<button type="button" class="older-conversations" id="loadOlderMessages">加载更早记录</button>':"")
     +'<div class="conversation-messages">'+messages.slice(0,limit).reverse().map(conversationExchange).join("")+'</div></section>';
 }
+const chatMarkdown = window.markdownit?.({html:false, breaks:true}).disable("image");
+if(chatMarkdown && window.katex && typeof texmath !== "undefined"){
+  chatMarkdown.use(texmath,{engine:katex,delimiters:["dollars","brackets"]});
+  function renderFormula(tokens,index){
+    const token=tokens[index];
+    const display=token.type!=="math_inline";
+    try{
+      const math=katex.renderToString(token.content,{displayMode:display,output:"mathml",trust:false,throwOnError:true,maxSize:20,maxExpand:500});
+      return display?'<span class="display-formula">'+math+'</span>':math;
+    }catch{
+      return '<code>'+chatMarkdown.utils.escapeHtml(token.content)+'</code>';
+    }
+  }
+  for(const type of ["math_inline","math_inline_double","math_block","math_block_eqno"])
+    chatMarkdown.renderer.rules[type]=renderFormula;
+}
+function messageMarkup(value){
+  const source=String(value??"");
+  return '<div class="message-markdown">'+(chatMarkdown?chatMarkdown.render(source):'<pre>'+safe(source)+'</pre>')+'</div>';
+}
 function conversationExchange(job){
-  return '<article class="conversation-exchange"><p class="conversation-user">'+safe(job.prompt||job.title)+'</p>'+conversationAnswer(job)+'</article>';
+  return '<article class="conversation-exchange"><div class="conversation-user">'+messageMarkup(job.prompt||job.title)+'</div>'+conversationAnswer(job)+'</article>';
 }
 function workspaceAtLatest(scroller){
   return scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<28;
@@ -205,6 +239,7 @@ function generationPhaseLabel(job,phase){
   if(phase==="sampling")return "正在初次采样";
   if(phase==="upscaling")return "正在放大底图";
   if(phase==="redrawing")return "正在高清重绘";
+  if(phase==="reference-redraw")return "正在重绘参考图";
   return job.mode==="video"?"正在生成视频":"正在生成图片";
 }
 
@@ -230,10 +265,12 @@ function generationImageMarkup(job,url,index){
 }
 
 function generationMediaMarkup(job){
+  const removed=generatedAssetRemoval(job.id);
+  if(removed)return '<p class="dialog-note">'+(removed==="expired"?"生成媒体已到期清理。":"生成媒体已移入回收站。")+'</p>';
   const outputs=generatedMedia.get(job.id)||[];
   const format=/^data:image\/(png|jpeg|webp);/i.exec(outputs[0]||"")?.[1]?.toUpperCase()||
     (job.parameters?.format==="跟随 Forge"?null:job.parameters?.format);
-  const details=[job.dimensions?.width&&job.dimensions?.height?job.dimensions.width+' × '+job.dimensions.height:null,
+  const details=[job.dimensions?.referenceRedraw?"图生图":null,job.dimensions?.width&&job.dimensions?.height?job.dimensions.width+' × '+job.dimensions.height:null,
     job.parameters?.ratio,job.parameters?.resolution,job.parameters?.seconds,format,job.dimensions?.sampler,
     job.dimensions?.baseWidth&&job.dimensions?.baseHeight?"底图 "+job.dimensions.baseWidth+" × "+job.dimensions.baseHeight:null,
     job.dimensions?.upscale?job.dimensions.upscaler+" · "+job.dimensions.upscale+"×":null,
@@ -249,7 +286,7 @@ function generationMediaMarkup(job){
 
 function conversationAnswer(job){
   const body=job.status==="生成中"?generationProgressMarkup(job):
-    job.status==="已生成"?generationMediaMarkup(job):'<pre>'+safe(job.answer||job.result)+'</pre>';
+    job.status==="已生成"?generationMediaMarkup(job):job.mode==="chat"?messageMarkup(job.answer||job.result||"")+(job.status==="回复中"?'<small class="dialog-note">正在回复…</small>':job.error?'<small class="dialog-note">'+safe(job.error)+'</small>':""):'<pre>'+safe(job.answer||job.result)+'</pre>';
   return '<div class="conversation-answer" data-generation-answer="'+safe(job.id)+'"><strong>'+safe(job.modelName||"AI 对话")+'</strong>'+body+'</div>';
 }
 
@@ -326,7 +363,10 @@ document.addEventListener("click",async event=>{
 });
 function conversationTrash(){
   const deleted=state.conversations.filter(item=>item.status==="deleted").sort((a,b)=>b.updated-a.updated);
-  return '<section class="box"><div class="boxhead"><h3>已删除对话</h3></div>'+(deleted.map(item=>'<div class="trash-category">'+icon("chat")+'<div><strong>'+safe(item.title)+'</strong></div><button type="button" class="dock-control" data-restore-conversation="'+item.id+'">恢复</button></div>').join("")||'<p class="empty trash-empty">没有已删除的对话。</p>')+'</section>';
+  const rows=deleted.map(item=>'<div class="trash-category">'+icon("chat")+'<div><strong>'+safe(item.title)+
+    '</strong></div><button type="button" class="dock-control" data-restore-conversation="'+safe(item.id)+'">恢复</button></div>').join("");
+  return '<section class="settings-directory-group">'+settingsGroupHeading("已删除对话","chat")+
+    '<div class="settings-trash-list">'+(rows||'<p class="settings-empty-row">暂无已删除的对话。</p>')+'</div></section>';
 }
 function changeConversationStatus(item,status){
   item.status=status;
@@ -381,7 +421,7 @@ document.addEventListener("click",event=>{
   if(!button)return;
   if(button.id==="loadOlderMessages")loadOlderMessages(button.closest(".workspace-scroll"));
   if(button.id==="loadOlderConversations")loadOlderConversations();
-  if(button.id==="newChat")newConversation();
+  if(button.id==="newChat"||button.id==="brandIcon")newConversation();
   if(data.openConversation){
     activeConversation=data.openConversation;
     page="home";mode="chat";draft="";beforePolish=null;file=null;
@@ -481,11 +521,16 @@ function initializeSidebarToggle(){
   }
   collapse.innerHTML=icon("collapse");
   expand.innerHTML=icon("expand");
+  const narrow=matchMedia("(max-width:620px)");
   let stored=false;
-  try{stored=localStorage.getItem(storageKey)==="1"}catch{}
-  setCollapsed(stored,false);
+  try{const value=localStorage.getItem(storageKey);if(value!==null)stored=value==="1"}catch{}
+  const adaptSidebar=()=>setCollapsed(narrow.matches || stored,false);
+  adaptSidebar();
+  narrow.addEventListener("change",adaptSidebar);
   const change=collapsed=>{
     setCollapsed(collapsed,true);
+    if(narrow.matches)return;
+    stored=collapsed;
     try{localStorage.setItem(storageKey,collapsed?"1":"0")}catch{}
   };
   collapse.addEventListener("click",()=>change(true));

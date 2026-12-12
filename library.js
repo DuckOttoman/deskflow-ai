@@ -9,7 +9,7 @@ function saveLibrary(){try{localStorage.setItem(libraryKey,JSON.stringify(librar
 function allCategories(){return [...presetGroups.map(([name],index)=>({id:String(index),name,builtin:true})),...library.categories]}
 function availableCategories(){return allCategories().filter(item=>!Object.hasOwn(library.trash,item.id))}
 function visibleCategories(){const term=categorySearch.trim().toLocaleLowerCase();return availableCategories().filter(item=>item.name.toLocaleLowerCase().includes(term))}
-function activeUserPrompts(){return library.prompts.filter(prompt=>availableCategories().some(category=>category.id===prompt.category))}
+function activeUserPrompts(){return library.prompts.filter(prompt=>!prompt.trashedAt&&availableCategories().some(category=>category.id===prompt.category))}
 function syncPresetGroup(){
   if(!availableCategories().some(category=>category.id===String(presetGroup)))presetGroup=availableCategories()[0]?.id??null;
 }
@@ -105,7 +105,8 @@ function settingsPage(){
     const count=library.prompts.filter(prompt=>prompt.category===item.id).length;
     return '<div class="trash-category">'+icon("bin")+'<div><strong>'+safe(item.name)+'</strong><small>'+count+' 条自建提示词</small></div><button type="button" class="dock-control" data-restore-category="'+item.id+'">恢复</button></div>';
   }).join("");
-  return '<section class="box"><div class="boxhead"><h3>已移除分类</h3></div>'+(cards||'<p class="empty trash-empty">没有已移除的分类。</p>')+'</section>';
+  return '<section class="settings-directory-group">'+settingsGroupHeading("已移除分类","book")+
+    '<div class="settings-trash-list">'+(cards||'<p class="settings-empty-row">暂无已移除的分类。</p>')+'</div></section>';
 }
 document.addEventListener("input",event=>{if(event.target.id==="newCategoryName")event.target.setCustomValidity("")});
 document.addEventListener("keydown",event=>{
@@ -168,9 +169,9 @@ function userPromptCard(prompt){
   const actions=['append','use'].map(action=>'<button type="button" data-user-prompt="'+prompt.id+'" data-user-prompt-action="'+action+'">'+(action==="append"?icon("plus")+"追加":"使用")+'</button>').join("");
   return '<article class="preset-option"><div class="preset-tags">'+tags+'</div><h4>'+safe(prompt.title)+'</h4><p>'+safe(prompt.content)+'</p><div class="preset-card-footer"><div class="preset-card-meta"><span>'+icon("ratio")+safe(prompt.ratio)+'</span><span>'+detail+'</span></div><div class="preset-card-actions">'+actions+'</div></div></article>';
 }
-function showUserPromptAsset(prompt){
+function showUserPromptAsset(prompt,actions=""){
   const category=allCategories().find(item=>item.id===prompt.category);
   const meta=[prompt.media==="image"?"图片提示词":"视频提示词",category?.name,prompt.ratio,prompt.resolution||prompt.duration+" 秒"].filter(Boolean);
   openDialog(prompt.title,'<p>'+safe(meta.join(" · "))+'</p><pre>'+safe(prompt.content)+'</pre>',
-    '<button type="button" class="primary" data-user-prompt="'+prompt.id+'" data-user-prompt-action="use">用到创作</button>');
+    '<button type="button" class="primary" data-user-prompt="'+prompt.id+'" data-user-prompt-action="use">用到创作</button>'+actions);
 }

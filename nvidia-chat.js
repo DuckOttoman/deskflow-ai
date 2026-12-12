@@ -12,20 +12,75 @@ async function initializeNvidiaStatus(){
   }catch{}
 }
 function chatMessages(conversation, prompt, excerpt){
-  const history=conversation?.status==="active"?state.jobs.filter(job=>job.conversation===conversation.id&&job.live).slice(0,10).reverse():[];
-  const messages=history.flatMap(job=>[
-    {role:"user",content:(job.sentText||job.prompt).slice(0,12000)},
-    {role:"assistant",content:job.answer.slice(0,12000)}
-  ]);
-  messages.push({role:"user",content:(prompt+(excerpt?"\n\n文本附件摘录：\n"+excerpt:"")).trim().slice(0,12000)});
+  const content=(prompt+(excerpt?"\n\n文本附件摘录：\n"+excerpt:"")).trim();
+  if(content.length>64000)throw new Error("单条消息最多支持 64000 个字符。");
+  const messages=[{role:"user",content}];
+  let remaining=128000-content.length;
+  if(conversation?.status==="active"){
+    for(const job of state.jobs){
+      if(job.conversation!==conversation.id || job.mode!=="chat" || !job.answer)continue;
+      const user=(job.sentText||job.prompt||"").slice(0,64000);
+      const answer=job.answer.slice(-64000);
+      if(!user)continue;
+      if(messages.length>=41 || remaining<user.length+answer.length)break;
+      messages.unshift({role:"user",content:user},{role:"assistant",content:answer});
+      remaining-=user.length+answer.length;
+    }
+  }
   return messages;
 }
-async function requestNvidiaReply(model, messages){
+async function readChatStream(response,onDelta){
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer="", lines=[], answer="", finished=false, truncated=false;
+  function dispatch(){
+    const data=lines.join("\n");
+    lines=[];
+    if(!data)return;
+    if(data==="[DONE]"){finished=true;return;}
+    const event=JSON.parse(data);
+    if(event.error)throw new Error("模型在生成过程中返回了错误。");
+    const choice=event.choices?.[0];
+    if(choice?.finish_reason){finished=true;truncated=choice.finish_reason==="length";}
+    const text=choice?.delta?.content;
+    if(typeof text==="string" && text){answer+=text;onDelta(text);}
+  }
+  function line(value){
+    if(!value)dispatch();
+    else if(value.startsWith("data:"))lines.push(value.slice(5).replace(/^ /,""));
+  }
+  try{
+    while(!finished){
+      const {value,done}=await reader.read().catch(()=>{
+        throw new Error(answer ? "回复传输中断，已保留收到的正文。" : "连接在收到回复前中断，请重试。");
+      });
+      if(done)break;
+      buffer+=value;
+      const parts=buffer.split("\n");
+      buffer=parts.pop();
+      for(const part of parts){
+        line(part.replace(/\r$/,""));
+        if(finished)break;
+      }
+    }
+    if(!finished){
+      if(buffer)line(buffer.replace(/\r$/,""));
+      dispatch();
+    }
+    if(!finished)throw new Error("回复传输中断。");
+    if(truncated)throw new Error("已达到本次输出上限。可以发送“继续”，从上一段接着生成。");
+    if(!answer.trim())throw new Error("模型没有返回正文。");
+    return answer;
+  }finally{reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+async function requestNvidiaReply(model, messages, reasoningEffort,onDelta){
   if(!modelCatalog.chat.some(entry=>entry[0]===model))throw new Error("请先配置可用的对话模型。");
   if(location.protocol==="file:")throw new Error("请从本地服务地址打开工作台，再使用模型。");
   const response=await fetch("/api/chat",{
-    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages})
-  });
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,reasoning_effort:reasoningEffort,stream:Boolean(onDelta)})
+  }).catch(()=>{throw new Error("未收到工作台的响应，请检查本地服务连接后重试。");});
+  if(response.ok && onDelta && response.headers.get("content-type")?.includes("text/event-stream")){
+    return readChatStream(response,onDelta);
+  }
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||!payload.answer)throw new Error(payload.error||"对话服务暂不可用，请重试。");
   return payload.answer;

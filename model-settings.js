@@ -108,18 +108,38 @@ let settingsTab="models";
 function settingsCenter(){
   const models=settingsTab==="models";
   return '<section class="settings-center"><header class="settings-header"><h1 class="page-title">设置</h1></header>'
-    + '<nav class="settings-nav" aria-label="设置分类">'
-    + [["models",managedModels?"模型服务":"对话模型","tool"],["recycle","回收站","bin"]].map(([id,label,glyph])=>'<button type="button" data-settings-tab="'+id+'" '+(settingsTab===id?'aria-current="page"':'')+'>'+icon(glyph)+label+'</button>').join("")
-    + '</nav>'+(models?modelSettingsPage():'<section class="settings-recycle"><header class="settings-section-heading"><h2>回收站</h2><p>恢复分类及其提示词，或恢复已删除的对话。</p></header><div class="settings-recycle-grid">'+settingsPage()+conversationTrash()+'</div></section>')+'</section>';
+    + '<div class="settings-workspace"><nav class="settings-nav" aria-label="设置分类">'
+    + [["models","模型服务","tool"],["recycle","回收站","bin"]].map(([id,label,glyph])=>'<button type="button" data-settings-tab="'+id+'" '+(settingsTab===id?'aria-current="page"':'')+'>'+icon(glyph)+'<span>'+label+'</span></button>').join("")
+    + '</nav><div class="settings-view">'+(models?modelSettingsPage():settingsRecyclePage())+'</div></div></section>';
+}
+function settingsSectionTitle(title,description){
+  return '<header class="settings-view-heading"><h2>'+title+'</h2><p>'+description+'</p></header>';
+}
+function settingsGroupHeading(title,glyph,description=""){
+  return '<header class="settings-group-heading"><span class="settings-group-icon">'+icon(glyph)+'</span><div><h3>'+title+'</h3>'+
+    (description?'<p>'+description+'</p>':'')+'</div></header>';
+}
+function settingsRecyclePage(){
+  return '<section>'+settingsSectionTitle("回收站","在这里恢复已移除的资产、提示词分类和对话。")+
+    '<div class="settings-directory recycle-directory">'+assetTrashSection()+settingsPage()+conversationTrash()+'</div></section>';
+}
+function managedModelDirectory(){
+  const groups=[["chat","对话模型"],["image","图片模型"],["video","视频模型"]];
+  return settingsSectionTitle("模型服务","可用模型和默认项由服务端管理员配置。")+
+    '<div class="settings-directory">'+groups.map(([mode,label])=>{
+      const rows=modelCatalog[mode];
+      return '<section class="settings-directory-group">'+settingsGroupHeading(label,mode)+
+        (rows.length?'<ul class="settings-model-list">'+rows.map(row=>
+          '<li>'+providerIcon(row)+'<span class="settings-model-identity"><strong>'+safe(row[1])+'</strong><small>'+safe(row[2])+'</small></span>'+
+          (row[0]===managedModels.defaults[mode]?'<span class="settings-default-label">默认模型</span>':'')+'</li>'
+        ).join("")+'</ul>':'<p class="settings-empty-row">尚未配置'+label+'。</p>')+'</section>';
+    }).join("")+'</div>';
 }
 function modelSettingsPage(){
-  if(managedModels)return '<div class="settings-model-layout">'+[["chat","对话模型"],["image","图片模型"],["video","视频模型"]].map(([mode,label])=>
-    '<section class="settings-surface catalog-surface"><header class="settings-section-heading"><div><h2>'+label+'</h2><p>由服务端管理员配置</p></div></header>'+
-    (modelCatalog[mode].map(row=>'<div class="model-setting-row">'+providerIcon(row)+'<span class="model-setting-name"><strong>'+safe(row[1])+'</strong><small>'+safe(row[2])+'</small></span>'+
-      (row[0]===managedModels.defaults[mode]?'<span>默认</span>':'')+'</div>').join("")||'<p class="empty">尚未配置模型。</p>')+'</section>'
-  ).join("")+'</div>';
+  if(managedModels)return managedModelDirectory();
   if(!modelSettingsDirty||!modelSettingsDraft)modelSettingsDraft=modelPreferences();
-  return '<div class="settings-model-layout"><section class="settings-surface catalog-surface">'
+  return settingsSectionTitle("模型服务","选择显示在对话菜单中的 NVIDIA 模型。")+
+    '<div class="settings-model-layout"><section class="settings-surface catalog-surface">'
     + '<header class="settings-section-heading"><div><h2>NVIDIA 对话模型</h2><p id="modelCatalogStatus">'+modelCatalogSummary()+'</p></div><span class="settings-count" id="visibleModelCount"></span></header>'
     + '<label class="settings-search">'+icon("search")+'<input type="search" id="modelSettingsSearch" aria-label="搜索 NVIDIA 模型" placeholder="搜索模型或厂商" value="'+safe(modelFilter)+'"></label>'
     + '<div class="settings-list-head"><span>模型</span><span>显示在菜单</span></div><div id="modelSettingsList"></div></section>'

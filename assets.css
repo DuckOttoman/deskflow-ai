@@ -40,5 +40,44 @@
 .trash-category .dock-control{margin-left:auto;color:var(--mint)}
 .trash-empty{margin-top:8px}
 .workspace-rail-brand{display:flex;justify-content:center;margin:2px 0 22px}
+.workspace-rail .workspace-rail-brand .mark{width:38px;height:38px;min-height:0;padding:0;border:0;border-radius:12px;background:var(--mint);color:var(--accent-on,#14271d)}
+.workspace-rail .workspace-rail-brand .mark:hover{filter:brightness(1.08)}
 .workspace-title{font-size:17px;font-weight:700;line-height:38px;margin-bottom:35px}
-@media(max-width:620px){.workspace-rail-brand{margin:0 0 10px}.workspace-rail-brand .mark{width:32px;height:32px}.sidebar .workspace-title{line-height:32px;font-size:15px}}
+@media(max-width:620px){.workspace-rail-brand{margin:0 0 10px}.workspace-rail .workspace-rail-brand .mark{width:32px;height:32px}.sidebar .workspace-title{line-height:32px;font-size:15px}}
+.dock-menu[data-kind="assets"]{padding:13px;border-radius:14px}
+.dock-menu[data-kind="assets"] .dock-menu-heading{padding-bottom:10px}
+.dock-menu[data-kind="assets"] #dockMenuTitle{font-size:15px}
+.composer-asset-search{display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--input);color:var(--muted)}
+.composer-asset-search:focus-within{border-color:var(--mint)}
+.composer-asset-search .icon{width:16px;height:16px}
+.composer-asset-search input{width:100%;min-width:0;min-height:36px;padding:0;border:0;outline:none;background:transparent;color:var(--ink);font-size:13px}
+.composer-asset-search input:focus-visible{outline:none}
+.composer-asset-search input::placeholder{color:var(--muted)}
+.composer-asset-body{display:grid;grid-template-columns:minmax(128px,.62fr) minmax(0,2fr);gap:14px;padding-top:12px}
+.composer-asset-upload{min-width:0}
+.composer-asset-upload button{display:grid;place-content:center;justify-items:center;gap:5px;width:100%;min-height:132px;padding:12px;border:1px dashed var(--line);border-radius:10px;background:var(--input);color:var(--ink)}
+.composer-asset-upload button:hover,.composer-asset-upload button:focus-visible{border-color:var(--mint);background:var(--shade)}
+.composer-asset-upload .icon{width:22px;height:22px;margin-bottom:3px;color:var(--mint)}
+.composer-asset-upload strong{font-size:13px}
+.composer-asset-upload span{font-size:11px;color:var(--muted)}
+.composer-asset-library{min-width:0}
+.composer-asset-filters{display:flex;flex-wrap:wrap;gap:4px;padding-bottom:8px}
+.composer-asset-filters button{padding:5px 9px;border:1px solid transparent;border-radius:6px;color:var(--muted);font-size:12px}
+.composer-asset-filters button:hover,.composer-asset-filters button[aria-pressed="true"]{border-color:var(--line);background:var(--shade);color:var(--ink)}
+.composer-asset-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:6px;min-height:94px;max-height:245px;overflow:auto;overscroll-behavior:contain}
+.composer-asset-choice{display:flex;min-width:0;align-items:center;gap:8px;text-align:left;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
+.composer-asset-choice:hover,.composer-asset-choice:focus-visible{border-color:var(--mint);background:var(--shade)}
+.composer-asset-thumb{display:grid;place-items:center;flex:0 0 38px;height:36px;overflow:hidden;border-radius:5px;background:var(--shade);color:var(--muted)}
+.composer-asset-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.composer-asset-name{min-width:0}
+.composer-asset-name strong,.composer-asset-name small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.composer-asset-name strong{font-size:12px}
+.composer-asset-name small{margin-top:3px;color:var(--muted);font-size:11px}
+.composer-asset-empty{grid-column:1/-1;align-self:start;padding:12px 4px}
+.reference-video-preview{display:grid;justify-items:center;gap:3px}
+@media(max-width:720px){.composer-asset-choices{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){
+  .composer-asset-body{grid-template-columns:minmax(0,1fr);gap:8px}
+  .composer-asset-upload button{display:flex;align-items:center;justify-content:flex-start;min-height:0;padding:7px 9px;gap:7px}
+  .composer-asset-upload .icon{height:16px;width:16px;margin:0}
+}
