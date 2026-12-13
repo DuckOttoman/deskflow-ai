@@ -3,3 +3,12 @@ __pycache__/
 .env
 .env.*
 models.local.json
+
+# Local connector configurations and private credentials
+private-sources.txt
+portals.json
+student-services/
+*.local.json
+*.pem
+*.pfx
+*.key

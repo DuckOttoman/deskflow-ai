@@ -4,12 +4,12 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadModelRegistry, reasoningLevels, callModel, callChatModel, generateModel, generationBody, mediaOutputs, translateForgePrompt } from './model-registry.mjs';
+import { loadModelRegistry, reasoningOptions, reasoningLevels, callModel, chatCompletion, generateModel, generationBody, mediaOutputs, translateForgePrompt } from './model-registry.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const iconDirectory = join(root, 'model-icons');
 const nvidiaBase = 'https://integrate.api.nvidia.com/v1';
-const featured = {
+export const featured = {
   nemotron: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   deepseek: 'deepseek-ai/deepseek-v4-flash',
   'deepseek-v41': 'deepseek-ai/deepseek-v4.1-flash',
@@ -20,10 +20,10 @@ const featured = {
   qwen: 'qwen/qwen3.5-122b-a10b',
 };
 const publicFiles = new Set([
-  'index.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
+  'languages.js', 'locale.js', 'index.html', 'valley.webp', 'studio.css', 'themes.css', 'composer.css',
   'assets.css', 'conversations.css', 'themes.js', 'composer.js', 'presets.js',
-  'vendor/markdown-it.min.js', 'vendor/katex.min.js', 'vendor/texmath.js',
-  'library.js', 'assets.js', 'conversations.js', 'nvidia-chat.js', 'model-settings.js',
+  'agent-workflows.js', 'vendor/js-yaml.min.js', 'skill-files.js', 'skill-import.js', 'portal-workflows.js', 'workflow-editor.js', 'code-view.js', 'vendor/prism.min.js', 'vendor/markdown-it.min.js', 'vendor/katex.min.js', 'vendor/texmath.js',
+  'library.js', 'assets.js', 'conversations.js', 'nvidia-chat.js', 'model-settings.js', 'agent-runner.js', 'weixin.js',
 ]);
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +31,7 @@ const mimeTypes = {
   '.js': 'text/javascript; charset=utf-8',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
 };
 const upstreamErrors = {
   401: 'NVIDIA 拒绝了密钥，请检查密钥是否有效。',
@@ -65,13 +66,14 @@ async function readJson(request, limit = maxRequest) {
 }
 
 function chatMessages(messages) {
-  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 41 ||
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > (messages[0]?.role === "system" ? 202 : 201) ||
       messages.at(-1)?.role !== 'user') return null;
-  if (!messages.every(message =>
-    ['user', 'assistant'].includes(message?.role) &&
+  if (!messages.every((message,index) =>
+    (['user', 'assistant'].includes(message?.role) || (index === 0 && message?.role === 'system' && message.content?.length <= 6000)) &&
     typeof message.content === 'string' && message.content.length >= 1 &&
     message.content.length <= 64000
   )) return null;
+  if (messages.reduce((sum, item) => sum + item.content.length, 0) > 384000) return null;
   return messages.map(({ role, content }) => ({ role, content }));
 }
 
@@ -81,7 +83,7 @@ async function serveAsset(response, path) {
     return response.end();
   }
   const name = path.slice(1) || 'index.html';
-  const isIcon = /^model-icons\/[^/\\]+\.svg$/.test(name);
+  const isIcon = name==='model-icons/sglang.png'||/^model-icons\/[^/\\]+\.svg$/.test(name);
   const missing = () => send(response, 404, { error: '页面不存在。' });
   if (!publicFiles.has(name) && !isIcon) return missing();
   const file = join(root, name);
@@ -154,9 +156,10 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
 
   async function streamChat(response, entry, body, fetchUpstream) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180000);
+    const timer = setTimeout(() => controller.abort(), 300000);
     const abort = () => controller.abort();
     response.once('close', abort);
+    let connected=false;
     try {
       const upstream = await fetchUpstream(entry.endpoint, {
         method: 'POST', redirect: 'manual', signal: controller.signal,
@@ -164,15 +167,16 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
           ...(entry.key ? { Authorization: 'Bearer ' + entry.key } : {}) },
         body: JSON.stringify({...body, stream:true})
       });
+      connected=true;
       if (!upstream.ok) {
         await upstream.body?.cancel();
-        return send(response, 502, {error:'模型服务返回 HTTP ' + upstream.status});
+        return send(response, 502, {error:'模型服务返回 HTTP ' + upstream.status,retryable:[502,503,504].includes(upstream.status)});
       }
       if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
         const data = await upstream.json();
         const answer = data.answer ?? data.choices?.[0]?.message?.content;
         if (!answer?.trim()) throw new Error();
-        return send(response, 200, {answer});
+        return send(response, 200, {answer,truncated:!!data.truncated||data.choices?.[0]?.finish_reason==="length"});
       }
       response.writeHead(200, {'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store'});
       response.flushHeaders();
@@ -181,8 +185,21 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
         if (!response.write(chunk)) await once(response,'drain',{signal:controller.signal});
       }
       response.end();
-    } catch {
-      if (!response.destroyed && !response.headersSent) return send(response,502,{error:'模型连接中断或超时。'});
+    } catch (failure) {
+      if (!response.destroyed && !response.headersSent) {
+        const code=failure?.cause?.code||failure?.code;
+        const reason={
+          UND_ERR_CONNECT_TIMEOUT:'连接模型服务超时。',ETIMEDOUT:'模型服务响应超时。',
+          EAI_AGAIN:'模型服务域名解析暂时失败。',ENOTFOUND:'无法解析模型服务域名，请检查网络和服务地址。',
+          ECONNREFUSED:'模型服务拒绝连接，请检查服务地址和运行状态。',
+          ECONNRESET:'模型服务连接被重置。',UND_ERR_SOCKET:'模型服务连接意外关闭。',
+          UND_ERR_HEADERS_TIMEOUT:'等待模型服务响应超时。'
+        };
+        const error=controller.signal.aborted?'等待模型回复超时。':Object.hasOwn(reason,code)?reason[code]:
+          connected?'模型服务没有返回有效正文。':'无法连接模型服务，请检查网络和服务地址。';
+        const retryable=!controller.signal.aborted&&['UND_ERR_CONNECT_TIMEOUT','ETIMEDOUT','EAI_AGAIN','ECONNRESET','UND_ERR_SOCKET','UND_ERR_HEADERS_TIMEOUT'].includes(code);
+        return send(response,502,{error,retryable});
+      }
       response.destroy();
     } finally {
       clearTimeout(timer);
@@ -197,12 +214,16 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
 
     let payload;
     try {
-      payload = await readJson(request, 1024 * 1024);
+      payload = await readJson(request, 3 * 1024 * 1024);
     } catch {
       return send(response, 400, { error: '模型或消息格式无效，请缩短输入后重试。' });
     }
     const messages = chatMessages(payload?.messages);
     const key = payload?.model;
+    const maxTokens=payload?.max_tokens===undefined?262144:payload.max_tokens;
+    if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>262144){
+      return send(response,400,{error:'输出上限须为 1 至 262144 的整数。'});
+    }
     const effort = payload?.reasoning_effort;
     if (effort !== undefined && !reasoningLevels(registry?.entries.get(key)).includes(effort)) {
       return send(response, 400, { error: '当前模型不支持所选的推理强度。' });
@@ -212,14 +233,13 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
       if (!messages || entry?.mode !== 'chat') return send(response, 400, { error: '对话模型或消息格式无效。' });
       if (payload.stream === true) {
         if (entry.keyEnv && !entry.key) return send(response,503,{error:'模型缺少密钥。'});
-        const options = entry.protocol === 'deskflow-chat' ? {} : {max_tokens:entry.model === 'qwen3.8-flash' ? 16384 : 2048};
-        if (effort) options.reasoning_effort = effort;
-        return streamChat(response, entry, {model:entry.model,messages,...options}, fetchModel);
+        const options = {max_tokens:maxTokens,...reasoningOptions(entry,effort)};
+        return streamChat(response, entry, {model:entry.model,messages,...options}, entry.chatRequest??fetchModel);
       }
       try {
-        const content = await callChatModel(entry, messages, fetchModel, effort);
+        const {answer:content,truncated} = await chatCompletion(entry, messages, fetchModel, effort,maxTokens);
         if (typeof content !== 'string' || !content.trim()) throw new Error('模型未返回可显示的正文。');
-        return send(response, 200, { answer: content.trim(), model: entry.id });
+        return send(response, 200, { answer: content.trim(), truncated, model: entry.id });
       } catch (error) {
         return send(response, 502, { error: error.message });
       }
@@ -231,14 +251,14 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     }
     if (!model) return send(response, 400, { error: '模型或消息格式无效，请缩短输入后重试。' });
 
-    const options = { model, messages, max_tokens: 2048, temperature: 0.4, stream: false };
+    const options = { model, messages, max_tokens: maxTokens, temperature: 0.4, stream: false };
     if (model === featured.nemotron) options.chat_template_kwargs = { enable_thinking: false };
     if (payload.stream === true) {
       return streamChat(response,{endpoint:nvidiaBase+'/chat/completions',key:apiKey},options,fetchNvidia);
     }
     let upstream;
     try {
-      upstream = await nvidia('/chat/completions', 75000, {
+      upstream = await nvidia('/chat/completions', maxTokens>2048?900000:75000, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(options),
@@ -256,7 +276,7 @@ export function createDeskflowServer({ apiKey = '', fetchNvidia = globalThis.fet
     if (typeof content !== 'string' || !content.trim()) {
       return send(response, 502, { error: 'NVIDIA 未返回可显示的正文，请换一个模型重试。' });
     }
-    send(response, 200, { answer: content.trim(), model });
+    send(response, 200, { answer: content.trim(), truncated:result.choices[0].finish_reason==="length", model });
   }
 
   async function handleGeneration(request, response, mode) {

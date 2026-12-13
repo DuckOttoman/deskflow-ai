@@ -52,13 +52,17 @@
     toggle.setAttribute("aria-label", nextLabel);
     toggle.title = nextLabel;
 
+    document.querySelector("deskflow-appearance")?.sync();
     try { localStorage.setItem(key, JSON.stringify({mode, palette: current[0]})); } catch {}
   }
 
+  function preview(p){
+    return `<span class="window-sample" aria-hidden="true" style="--sample:${swatch(p)};--tone:${p[2]}"><i></i><b></b><em></em></span>`;
+  }
   function render() {
     panel.innerHTML = '<div class="theme-heading"><div><h2 id="themeTitle">外观主题</h2></div><button class="theme-close" type="button" aria-label="关闭主题选择器">✕</button></div>'
       + '<div class="theme-grid" role="group" aria-label="主题色">'
-      + palettes.map(p => '<button class="theme-choice" type="button" data-palette="' + p[0] + '" aria-pressed="' + (p === current) + '" style="--swatch:' + swatch(p) + '"><span class="theme-icon">' + icon(p[5]) + '</span><strong>' + p[1] + '</strong><span class="theme-swatch" aria-hidden="true"></span></button>').join("") + '</div>';
+      + palettes.map(p => '<button class="theme-choice" type="button" data-palette="' + p[0] + '" aria-pressed="' + (p === current) + '" style="--swatch:' + swatch(p) + '">' + preview(p) + '<strong>' + p[1] + '</strong><span class="theme-swatch" aria-hidden="true"></span></button>').join("") + '</div>';
   }
 
   const isOpen = () => button.getAttribute("aria-expanded") === "true";
@@ -125,7 +129,7 @@
     return layer;
   }
 
-  function switchMode() {
+  function switchMode(origin=toggle) {
     if (modeTransition) return;
     const root = document.documentElement;
     const next = mode === "dark" ? "light" : "dark";
@@ -139,7 +143,7 @@
       return;
     }
 
-    const rect = toggle.getBoundingClientRect();
+    const rect = origin.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
     const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
@@ -168,6 +172,32 @@
     });
   }
 
-  toggle.addEventListener("click", switchMode);
+  toggle.addEventListener("click", () => switchMode());
+  class Appearance extends HTMLElement {
+    connectedCallback(){
+      this.innerHTML=`<div class="mode-previews">${[["light","浅色"],["dark","深色"]].map(([id,label])=>`
+        <button data-look="${id}"><span class="mini-window" aria-hidden="true"><i></i><b></b><em></em></span>
+          <strong>${label}</strong><span class="look-radio"></span></button>`).join("")}</div>
+        <h3>主题色</h3><div class="palette-options">${palettes.map(p=>`
+          <button data-color="${p[0]}">${preview(p)}${p[1]}</button>`).join("")}</div>`;
+      this.sync();
+      this.onclick=event=>{
+        const choice=event.target.closest("button");
+        if(!choice || choice.getAttribute("aria-pressed")==="true")return;
+        if(choice.dataset.look){switchMode(choice);return}
+        current=palettes.find(p=>p[0]===choice.dataset.color);
+        apply();
+        render();
+      };
+    }
+    sync(){
+      this.querySelectorAll("[data-look]").forEach(item=>item.setAttribute("aria-pressed",String(item.dataset.look===mode)));
+      this.querySelectorAll("[data-color]").forEach((item,index)=>{
+        item.setAttribute("aria-pressed",String(palettes[index]===current));
+        item.querySelector(".window-sample").style.setProperty("--sample",swatch(palettes[index]));
+      });
+    }
+  }
+  customElements.define("deskflow-appearance",Appearance);
   apply();
 })();

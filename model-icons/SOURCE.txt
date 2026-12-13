@@ -1,1 +1,7 @@
 Brand icon assets in this folder were obtained from Lobe Icons (https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons). See LICENSE. Brand marks identify model providers.
+
+Additional provider SVGs from @lobehub/icons-static-svg 1.107.0 (MIT, see LICENSE).
+sglang.png: https://github.com/sgl-project/sglang/blob/main/docs/favicon.png (SGLang project).
+llamacpp.svg: https://github.com/ggml-org/llama.brand/blob/master/logo/svg/app/web/favicon.svg (ggml-org, CC BY-NC 4.0, identification grant in https://github.com/ggml-org/llama.brand/blob/master/BRAND-USAGE.md).
+orcarouter.svg: https://github.com/anomalyco/models.dev/blob/dev/providers/orcarouter/logo.svg (see LICENSE-models-dev).
+custom.svg is an original Deskflow identifier.

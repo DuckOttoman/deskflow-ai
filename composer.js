@@ -28,7 +28,22 @@ const providerAssets = {
   glm:"zhipu-color",muse:"meta-color",qwen:"qwen-color",
   "wan-image":"qwen-color","wan-video":"qwen-color",kling:"kling-color",flux:"flux"
 };
+const brandIcons=[
+  [/bedrock converse/i,'bedrock-color'],[/bedrock|^aws$/i,'aws-color'],[/codex/i,'codex-color'],[/copilot/i,'githubcopilot'],
+  [/gemini|google/i,'gemini-color'],[/openai/i,'openai'],[/anthropic|claude/i,'anthropic'],[/grok|^x\.ai/i,'grok'],
+  [/modelark|火山|volcengine/i,'volcengine-color'],[/阿里|千问|万相|qwen|dashscope/i,'qwen-color'],[/z\.ai|智谱|zhipu/i,'zai'],
+  [/moonshot|月之暗面|kimi/i,'moonshot'],[/minimax/i,'minimax-color'],[/deepseek|深度求索/i,'deepseek-color'],
+  [/sambanova/i,'sambanova-color'],[/mistral/i,'mistral-color'],[/openrouter/i,'openrouter'],[/azure/i,'azure-color'],
+  [/ernie|百度|baidu/i,'baidu-color'],[/orcarouter/i,'orcarouter'],[/meta/i,'meta-color'],[/nebius/i,'nebius'],
+  [/ant ling|百灵/i,'ling-color'],[/ollama/i,'ollama'],[/vllm/i,'vllm-color'],[/sglang/i,'sglang'],
+  [/lm studio/i,'lmstudio'],[/llama\.cpp/i,'llamacpp'],[/nvidia/i,'nvidia-color']
+];
+function providerLogo(provider){
+  const asset=brandIcons.find(([pattern])=>pattern.test(provider))?.[1]||'custom';
+  return '/model-icons/'+asset+(asset==='sglang'?'.png':'.svg');
+}
 function providerIcon(model) {
+  if(managedModels||brandIcons.some(([pattern])=>pattern.test(model[2])))return '<span class="provider-icon provider-logo" aria-hidden="true"><img src="'+providerLogo(model[2])+'" alt=""></span>';
   const asset=!managedModels&&Object.hasOwn(providerAssets,model[0])?providerAssets[model[0]]:null;
   const image=asset?'<img src="model-icons/'+asset+'.svg" alt="">':safe(model[3]);
   return '<span class="provider-icon'+(asset?' provider-logo':'')+'" aria-hidden="true" style="--provider:'+model[4]+'">'+image+'</span>';
@@ -46,27 +61,71 @@ function modelSelector(taskMode) {
   if(!model)return '<button type="button" class="dock-control" disabled>未配置模型</button>';
   return '<button type="button" class="dock-control" id="modelPicker" aria-controls="dockMenu" aria-expanded="false" aria-label="选择模型，当前 '+safe(model[1])+'">'+providerIcon(model)+'<span>'+safe(model[1])+'</span>'+icon("down")+'</button>';
 }
-const reasoningLabels = { auto:"模型默认", none:"关闭思考", low:"低", medium:"中", xhigh:"超高" };
-const reasoningByModel = new Map();
-function selectedEffort(modelId) {
-  const value = reasoningByModel.get(modelId);
-  const model = managedModels?.models.find(row => row.id === modelId);
-  return model?.reasoningLevels?.includes(value) ? value : undefined;
+const reasoningLabels={auto:"模型默认",none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"超高",max:"最高"};
+const reasoningByModel=new Map();
+function effortLevels(model){
+  return (model?.reasoningLevels||[]).filter(level=>level!=="auto"&&Object.hasOwn(reasoningLabels,level));
+}
+function selectedEffort(modelId){
+  const value=reasoningByModel.get(modelId);
+  const levels=effortLevels(managedModels?.models.find(row=>row.id===modelId));
+  return levels.length>1&&levels.includes(value)?value:undefined;
 }
 function reasoningButton(){
   const model=activeManagedModel("chat");
-  if(!model?.reasoningLevels?.length)return "";
-  const label=reasoningLabels[selectedEffort(model.id) || "auto"];
-  return '<button type="button" id="reasoningPicker" class="dock-control" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>推理强度 · '+label+'</span>'+icon("down")+'</button>';
+  if(effortLevels(model).length<2)return "";
+  const label=reasoningLabels[selectedEffort(model.id)||"auto"];
+  return '<button type="button" id="reasoningPicker" class="dock-control" aria-controls="dockMenu" aria-expanded="false">'+icon("sliders")+'<span>思考强度 · '+label+'</span>'+icon("down")+'</button>';
 }
 function openReasoningMenu(anchor){
   const model=activeManagedModel("chat");
-  if(!model?.reasoningLevels?.length)return;
-  const selected=selectedEffort(model.id) || "auto";
-  const options=["auto",...model.reasoningLevels].map(value=>
-    '<button type="button" class="model-option" data-effort="'+value+'" aria-pressed="'+(selected===value)+'">'+reasoningLabels[value]+'</button>'
-  );
-  showDockMenu(anchor,"reasoning","推理强度",'<div class="model-list">'+options.join("")+'</div>');
+  const steps=effortLevels(model);
+  if(steps.length<2)return;
+  const levels=["auto",...steps],last=levels.length-1;
+  const selected=levels.indexOf(selectedEffort(model.id)||"auto");
+  const symbol=path=>'<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+  const quick=(name,title,path)=>'<button type="button" class="effort-'+name+'" title="'+title+'" aria-label="'+title+'">'+symbol(path)+'</button>';
+  const dots=levels.map(()=>'<i></i>').join("");
+  showDockMenu(anchor,"reasoning","思考强度",`<div class="effort-panel">
+    <div class="effort-top">
+      ${quick("fast","最低强度 · "+reasoningLabels[steps[0]],"M13.5 2 4 13h7l-.5 9L20 10h-7z")}
+      <output for="effortRange"></output>
+      ${quick("reset","恢复模型默认","M3 4v5h5M3.5 9a9 9 0 1 1 0 6")}
+    </div>
+    <button type="button" class="effort-model" title="切换模型 · ${safe(model.label)}"><span>${safe(model.label)}</span>${symbol("m9 6 6 6-6 6")}</button>
+    <div class="effort-bottom">
+      <div class="effort-track">
+        <div class="effort-dots" aria-hidden="true">${dots}<b></b></div>
+        <input id="effortRange" aria-label="思考强度" type="range" min="0" max="${last}" step="1" value="${selected}">
+      </div>
+      ${quick("peak","最高强度 · "+reasoningLabels[steps.at(-1)],"M12 12C9 8 7.8 8 6 8a4 4 0 0 0 0 8c4 0 8-8 12-8a4 4 0 0 1 0 8c-2 0-3-1-6-4Z")}
+    </div>
+  </div>`);
+  if(dockAnchor!==anchor)return;
+  const slider=dockMenu.querySelector("#effortRange");
+  const panel=slider.closest(".effort-panel");
+  const output=panel.querySelector("output");
+  function update(){
+    if(activeManagedModel("chat")?.id!==model.id)return;
+    const index=Number(slider.value),key=levels[index],label=reasoningLabels[key];
+    if(key==="auto")reasoningByModel.delete(model.id);else reasoningByModel.set(model.id,key);
+    slider.setAttribute("aria-valuetext",label);
+    slider.title=label;
+    panel.style.setProperty("--effort-fill",100*index/last+"%");
+    if(output.textContent&&output.textContent!==label&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+      output.getAnimations().forEach(a=>a.cancel());
+      output.animate([{opacity:.45,translate:"0 2px"},{opacity:1,translate:"0 0"}],{duration:145});
+    }
+    output.textContent=label;
+    anchor.querySelector("span").textContent="思考强度 · "+label;
+  }
+  slider.oninput=update;
+  for(const [name,value] of [["fast",1],["reset",0],["peak",last]]){
+    panel.querySelector(".effort-"+name).onclick=()=>{slider.value=value;update()};
+  }
+  panel.querySelector(".effort-model").onclick=()=>document.querySelector("#modelPicker")?.click();
+  update();
+  slider.focus({preventScroll:true});
 }
 function parameterTrigger(taskMode) {
   if(taskMode==="chat")return reasoningButton();
@@ -318,9 +377,10 @@ function positionDockMenu() {
   const fullWidth=preset||assetPicker;
   const rect=(fullWidth?dockAnchor.closest(".composer"):dockAnchor).getBoundingClientRect();
   const margin=12, gap=8;
-  const preferred=dockMenu.dataset.kind==="parameters"?392:300;
+  const preferred=dockMenu.dataset.kind==="parameters"?392:dockMenu.dataset.kind==="reasoning"?256:300;
   const width=fullWidth?rect.width:Math.min(preferred,innerWidth-margin*2);
-  const left=fullWidth?rect.left:Math.min(Math.max(rect.left,margin),innerWidth-width-margin);
+  const start=dockMenu.dataset.kind==="reasoning"?rect.left+(rect.width-width)/2:rect.left;
+  const left=fullWidth?rect.left:Math.min(Math.max(start,margin),innerWidth-width-margin);
   const above = rect.top - gap - margin;
   const below = innerHeight - rect.bottom - gap - margin;
   const opensUp = assetPicker || above >= 210 || above >= below;

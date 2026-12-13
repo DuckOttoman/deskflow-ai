@@ -1,5 +1,5 @@
 const assetRetentionMs = 14 * 24 * 60 * 60 * 1000;
-const assetStore = (() => {
+const browserAssets = (() => {
   let connection;
   function open() {
     if (!connection) {
@@ -23,6 +23,7 @@ const assetStore = (() => {
     });
   }
   return {
+    removeMigrated:id=>run("readwrite",store=>store.delete(id)),
     pruneAndList(now){
       const rows=[];
       return run("readwrite",store=>{
@@ -63,6 +64,43 @@ const assetStore = (() => {
     }
   };
 })();
+function desktopAssets(media){
+  async function put(row,type="put"){
+    const {file,url,...record}=row;
+    if(file){
+      record.fileType=file.type;
+      record.fileName=file.name;
+      record.lastModified=file.lastModified;
+      record.bytes=await file.arrayBuffer();
+    }
+    return media({type,row:record});
+  }
+  let migrated=false;
+  return {
+    put,
+    move:(id,trash,fallback,metadata)=>media({type:"move",id,trash,fallback,metadata}),
+    async pruneAndList(now){
+      if(!migrated){
+        for(const row of await browserAssets.pruneAndList(now)){
+          if(await put(row,"import"))await browserAssets.removeMigrated(row.id);
+          else notify("检测到同名标识，原素材已保留在旧存储中");
+        }
+        migrated=true;
+      }
+      const files=new Map(localAssets.map(item=>[item.id,item.file]));
+      const rows=await media({type:"list"});
+      const result=[];
+      for(const {fileName,fileType,lastModified,...row} of rows){
+        if(fileType!==undefined){
+          row.file=files.get(row.id)||new File([await media({type:"read",id:row.id})],fileName,{type:fileType,lastModified});
+        }
+        result.push(row);
+      }
+      return result;
+    }
+  };
+}
+const assetStore=window.desktopWindow?.media?desktopAssets(window.desktopWindow.media):browserAssets;
 const mediaAssetTypes = {
   image:["image/png","image/jpeg","image/webp"],
   video:["video/mp4","video/webm"],
@@ -152,7 +190,7 @@ function activeAssets(){
     id:job.id,name:job.title,kind:job.mode,job:true,generated:job.status==="已生成"
   }));
   const prompts=activeUserPrompts().map(prompt=>({id:prompt.id,name:prompt.title,kind:"prompt",prompt}));
-  return [exampleAsset,...localAssets,...prompts,...jobs];
+  return [exampleAsset,...localAssets.filter(inSpace),...prompts,...jobs];
 }
 function formatAssetSize(bytes){
   return bytes>=1024*1024?(bytes/(1024*1024)).toFixed(1)+" MB":Math.max(1,Math.round(bytes/1024))+" KB";
@@ -171,10 +209,10 @@ function assetCardMarkup(asset){
     cover='<div class="asset-cover asset-record">'+assetThumbnail(asset)+'<span>'+assetKindLabels[asset.kind]+'</span></div>';
   }
   const meta=asset.prompt?"自建提示词":asset.example?"示例素材":asset.job?(asset.generated?"模型生成":"前端演示 · 无媒体文件"):formatAssetSize(asset.file.size)+" · 本地文件";
-  return '<button type="button" class="managed-asset" data-asset-id="'+safe(asset.id)+'">'+cover+'<span class="asset-caption"><strong>'+safe(asset.name)+'</strong><small>'+meta+'</small></span></button>';
+  return '<button type="button" class="managed-asset" data-asset-id="'+safe(asset.id)+'">'+cover+'<span class="asset-caption"><strong>'+safe(asset.example?uiLocale.t(asset.name):asset.name)+'</strong><small>'+meta+'</small></span></button>';
 }
 function recentAssetItems(){
-  const recent=[...localAssets].sort((a,b)=>b.created-a.created).slice(0,3);
+  const recent=localAssets.filter(inSpace).sort((a,b)=>b.created-a.created).slice(0,3);
   if(!recent.length)return '<p class="recent-empty empty">'+icon("assets")+'<span>'+(assetLoad||"暂无导入素材")+'</span></p>';
   return recent.map(asset=>{
     const thumbnail=assetThumbnail(asset);
@@ -199,7 +237,7 @@ function renderAssetGrid(){
   if(status)status.textContent=assetLoad||cards.length+" 项";
 }
 function assetPage(){
-  return '<section class="asset-page"><div class="asset-heading"><div><h1 class="page-title">资产</h1><p>管理本地素材、自建提示词和生成记录。</p></div><button type="button" class="primary" id="importAssets">'+icon("plus")+'导入资产</button><input type="file" id="assetFiles" accept="'+assetInputAccept+'" multiple hidden></div><div class="asset-toolbar"><div class="asset-filters" role="group" aria-label="资产类型">'+assetFilters.map(([id,name])=>'<button type="button" data-asset-filter="'+id+'" aria-pressed="'+(id===assetFilter)+'">'+name+'</button>').join("")+'</div><input type="search" id="assetSearch" aria-label="搜索资产" placeholder="搜索资产" value="'+safe(assetQuery)+'"></div><p id="assetStatus" class="asset-status" role="status"></p><div id="assetGrid" class="asset-grid"></div></section>';
+  return '<section class="asset-page"><div class="asset-heading"><div><h1 class="page-title">资产</h1><p>管理本地素材、自建提示词和生成记录。</p></div><button type="button" class="primary" id="importAssets">'+icon("plus")+'导入资产</button><input type="file" id="assetFiles" accept="'+assetInputAccept+'" multiple hidden></div>'+(window.desktopWindow?.folders?'<details class="asset-folders"><summary>常用文件夹</summary><deskflow-folders></deskflow-folders></details>':'')+'<div class="asset-toolbar"><div class="asset-filters" role="group" aria-label="资产类型">'+assetFilters.map(([id,name])=>'<button type="button" data-asset-filter="'+id+'" aria-pressed="'+(id===assetFilter)+'">'+name+'</button>').join("")+'</div><input type="search" id="assetSearch" aria-label="搜索资产" placeholder="搜索资产" value="'+safe(assetQuery)+'"></div><p id="assetStatus" class="asset-status" role="status"></p><div id="assetGrid" class="asset-grid"></div></section>';
 }
 function showAsset(id){
   const asset=activeAssets().find(item=>item.id===id);
@@ -258,7 +296,7 @@ async function refreshAssetInventory(){
       )).forEach(refreshGenerationAnswer);
     }
     assetLoad="";
-  }catch{assetLoad="当前浏览器未能读取本地资产存储";}
+  }catch{assetLoad="无法读取本地资产库，请检查存储空间";}
   renderAssetGrid();
   renderAssetTrash();
   scheduleAssetCleanup();
@@ -266,18 +304,18 @@ async function refreshAssetInventory(){
 document.addEventListener("visibilitychange",()=>{
   if(document.visibilityState==="visible")void loadAssets();
 });
-async function importAssets(files){
+async function importAssets(files,project=state.project){
   let accepted=0, skipped=0;
   for(const file of files){
     const kind=assetFileKind(file);
     if(!kind){skipped++;continue}
-    const row={id:crypto.randomUUID?.()||Date.now()+"-"+accepted,name:file.name,kind,file,created:Date.now()};
+    const row={id:crypto.randomUUID?.()||Date.now()+"-"+accepted,name:file.name,kind,file,project,created:Date.now()};
     try{
       await assetStore.put(row);
       localAssets.unshift({...row,url:URL.createObjectURL(file)});
       accepted++;
     }catch{
-      notify("无法保存资产，可能是浏览器存储限制");
+      notify("无法保存资产，请检查本地存储空间");
       break;
     }
   }

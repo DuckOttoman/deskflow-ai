@@ -1,15 +1,16 @@
 const libraryKey="deskflow-prompt-library-v1";
+const workspaceStorage=window.desktopWindow?.storage||localStorage;
 const library=(()=>{
-  try{return JSON.parse(localStorage.getItem(libraryKey))||{categories:[],prompts:[],trash:{}}}
+  try{return JSON.parse(workspaceStorage.getItem(libraryKey))||{categories:[],prompts:[],trash:{}}}
   catch{return {categories:[],prompts:[],trash:{}}}
 })();
 let categoryDraft=false,categoryBatch=false,categoryConfirm=false;
 const selectedCategories=new Set();
-function saveLibrary(){try{localStorage.setItem(libraryKey,JSON.stringify(library));return true}catch{notify("浏览器存储已满，无法保存");return false}}
+function saveLibrary(){try{workspaceStorage.setItem(libraryKey,JSON.stringify(library));return true}catch{notify("无法保存提示词库，请检查本地存储");return false}}
 function allCategories(){return [...presetGroups.map(([name],index)=>({id:String(index),name,builtin:true})),...library.categories]}
 function availableCategories(){return allCategories().filter(item=>!Object.hasOwn(library.trash,item.id))}
 function visibleCategories(){const term=categorySearch.trim().toLocaleLowerCase();return availableCategories().filter(item=>item.name.toLocaleLowerCase().includes(term))}
-function activeUserPrompts(){return library.prompts.filter(prompt=>!prompt.trashedAt&&availableCategories().some(category=>category.id===prompt.category))}
+function activeUserPrompts(){return library.prompts.filter(prompt=>inSpace(prompt)&&!prompt.trashedAt&&availableCategories().some(category=>category.id===prompt.category))}
 function syncPresetGroup(){
   if(!availableCategories().some(category=>category.id===String(presetGroup)))presetGroup=availableCategories()[0]?.id??null;
 }
@@ -79,7 +80,7 @@ function saveUserPrompt(event){
     error.hidden=false;
     return;
   }
-  const prompt={id:"p-"+(crypto.randomUUID?.()||Date.now()),media,title,content,tags,category,ratio:$("#userPromptRatio").value,
+  const prompt={project:state.project,id:"p-"+(crypto.randomUUID?.()||Date.now()),media,title,content,tags,category,ratio:$("#userPromptRatio").value,
     resolution:media==="image"?$("#userPromptResolution").value:null,duration,created:Date.now()};
   library.prompts.push(prompt);
   if(!saveLibrary()){library.prompts.pop();return}

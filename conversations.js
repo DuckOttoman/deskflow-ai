@@ -62,6 +62,7 @@ function showConversationMenu(button){
   if(!item)return;
   conversationAnchor=button;
   conversationMenu.innerHTML=[
+    ...(item.status==="active"?[["pin",item.pinnedAt?"取消置顶":"置顶","pin"]]:[]),
     ["rename","重命名","edit"],["category","设置分类","assets"],
     [item.status==="archived"?"unarchive":"archive",item.status==="archived"?"取消归档":"归档","archive"],
     ["delete","删除","bin"]
@@ -111,39 +112,63 @@ function recordConversation(job,prompt,conversation=currentConversation(),activa
   let item=conversation;
   const useArchived=item?.status==="archived"&&(job.mode==="image"||job.mode==="video");
   if(item?.status!=="active"&&!useArchived){
-    item={id:conversationId(),title:(prompt||job.title).replace(/\s+/g," ").slice(0,42),category:"",status:"active",updated:Date.now()};
+    item={id:conversationId(),project:job.project,title:(prompt||job.title).replace(/\s+/g," ").slice(0,42),category:"",status:"active",updated:Date.now()};
     state.conversations.unshift(item);
     if(activate){activeConversation=item.id;conversationView="active";conversationCategory="";conversationQuery="";}
   }
   item.updated=Date.now();
+  job.project=item.project??0;
   job.conversation=item.id;
 }
 function newConversation(){
+  if(typeof pendingSkill!=="undefined")pendingSkill=null;
   activeConversation=null;
   closeConversationMenu();
+  conversationQuery=conversationCategory="";sidebarLimit=conversationPageSize;
   conversationView="active";
   page="home";mode="chat";modelChoice.chat=modelPreferences().defaultId;draft="";beforePolish=null;file=null;
   clearReference();render();$("#prompt").focus();
 }
 function conversationSidebar(){
-  return '<div class="conversation-heading"><h2>对话</h2></div><div class="conversation-search">'+icon("search")+'<input type="search" id="conversationSearch" aria-label="搜索对话" placeholder="搜索对话" value="'+safe(conversationQuery)+'"></div>'
-    +'<div class="conversation-controls" role="group" aria-label="对话列表"><button type="button" data-conversation-view="active" aria-pressed="'+(conversationView==="active")+'">全部</button><button type="button" data-conversation-view="archived" aria-pressed="'+(conversationView==="archived")+'">已归档</button></div>'
-    +'<div id="conversationCategories"></div><div id="conversationList" class="conversation-list"></div>';
+  const tabs=[["active","全部"],["pinned","置顶"],["archived","已归档"]];
+  return `<div class="conversation-heading"><h2>对话</h2><small id="conversationCount"></small></div>
+    <div class="conversation-search">${icon("search")}<input type="search" id="conversationSearch" aria-label="搜索对话" placeholder="搜索标题、消息和回复" value="${safe(conversationQuery)}"></div>
+    <div class="conversation-controls" role="group" aria-label="对话列表">${tabs.map(([id,label])=>`<button type="button" data-conversation-view="${id}" aria-pressed="${conversationView===id}">${label}</button>`).join("")}</div>
+    <div id="conversationCategories"></div><div id="conversationList" class="conversation-list"></div>`;
+}
+function sidebarMatches(visible,jobs,category,query){
+  const summaries=new Map();
+  const eligible=visible.filter(item=>!category||item.category===category);
+  const ids=new Set(eligible.map(item=>item.id));
+  for(const job of jobs){
+    if(!ids.has(job.conversation))continue;
+    if(!summaries.has(job.conversation))summaries.set(job.conversation,{mode:job.mode});
+    const info=summaries.get(job.conversation);
+    if(!query||info.preview)continue;
+    for(const text of [job.prompt,job.answer,job.result]){
+      if(typeof text!=="string")continue;
+      const at=text.toLocaleLowerCase().indexOf(query);
+      if(at<0)continue;
+      info.preview=(at>10?"…":"")+text.slice(Math.max(0,at-10),at+56).replace(/\s+/g," ");
+      break;
+    }
+  }
+  const rows=eligible.filter(item=>
+    (!query||summaries.get(item.id)?.preview||[item.title,item.category].some(text=>text?.toLocaleLowerCase().includes(query))))
+    .sort((a,b)=>(b.pinnedAt||0)-(a.pinnedAt||0)||b.updated-a.updated);
+  return {rows,summaries};
 }
 function updateConversationSidebar(){
   closeConversationMenu();
   const list=$("#conversationList");
   if(!list)return;
-  const visible=state.conversations.filter(item=>item.status===conversationView);
+  const visible=state.conversations.filter(item=>inSpace(item)&&(conversationView==="pinned"?item.status==="active"&&item.pinnedAt:item.status===conversationView));
   const categories=[...new Set(visible.map(item=>item.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh-CN"));
   if(conversationCategory&&!categories.includes(conversationCategory))conversationCategory="";
   const query=conversationQuery.trim().toLocaleLowerCase();
   $("#conversationCategories").innerHTML=categories.length?'<select id="conversationCategory" aria-label="筛选对话分类"><option value="">所有分类</option>'+categories.map(category=>'<option value="'+safe(category)+'" '+(category===conversationCategory?'selected':'')+'>'+safe(category)+'</option>').join("")+'</select>':"";
-  const rows=visible.filter(item=>{
-    if(conversationCategory&&item.category!==conversationCategory)return false;
-    if(!query)return true;
-    return [item.title,item.category,...state.jobs.filter(job=>job.conversation===item.id).map(job=>job.prompt||job.result)].join(" ").toLocaleLowerCase().includes(query);
-  }).sort((a,b)=>b.updated-a.updated);
+  const {rows,summaries}=sidebarMatches(visible,state.jobs,conversationCategory,query);
+  $("#conversationCount").textContent=rows.length;
   const scroll=list.scrollTop;
   const today=new Date();
   today.setHours(0,0,0,0);
@@ -151,11 +176,20 @@ function updateConversationSidebar(){
   yesterday.setDate(yesterday.getDate()-1);
   let previousGroup="";
   list.innerHTML=rows.slice(0,sidebarLimit).map(item=>{
-    const group=item.updated>=today.getTime()?"今天":item.updated>=yesterday.getTime()?"昨天":"更早";
+    const group=item.pinnedAt&&conversationView!=="archived"?"置顶":item.updated>=today.getTime()?"今天":item.updated>=yesterday.getTime()?"昨天":"更早";
     const heading=group===previousGroup?"":'<h3 class="conversation-period">'+group+'</h3>';
     previousGroup=group;
-    return heading+'<div class="conversation-row"><div class="conversation-row-inner"><button type="button" class="conversation-entry" data-open-conversation="'+item.id+'" '+(item.id===activeConversation&&page==="home"?'aria-current="true"':'')+'>'+icon("chat")+'<span><strong class="conversation-title" title="'+safe(item.title)+'"><span>'+safe(item.title)+'</span></strong>'+(item.category?'<small>'+safe(item.category)+'</small>':'')+'</span></button><button type="button" class="conversation-more" data-conversation-menu="'+item.id+'" aria-label="'+safe(item.title)+'的操作" aria-controls="conversationActions" aria-expanded="false">···</button></div></div>';
-  }).join("")||'<p class="conversation-empty">'+(query?"没有匹配的对话。":conversationView==="archived"?"还没有归档对话。":"开始新对话后会显示在这里。")+'</p>';
+    const info=summaries.get(item.id);
+    const glyph=item.pinnedAt?"pin":(["video","image"].includes(info?.mode)?info.mode:"chat");
+    const meta=info?.preview||[state.allSpaces?spaces[item.project??0]:"",item.category].filter(Boolean).join(" · ");
+    const date=new Date(item.updated);
+    const time=date.toLocaleString(document.documentElement.lang,item.updated>=today.getTime()?{hour:"2-digit",minute:"2-digit",hour12:false}:{month:"short",day:"numeric"});
+    return heading+`<div class="conversation-row"><div class="conversation-row-inner">
+      <button type="button" class="conversation-entry" data-open-conversation="${safe(item.id)}" ${item.id===activeConversation&&page==="home"?'aria-current="true"':""}>
+        <i data-kind="${glyph}">${icon(glyph)}</i><span><strong class="conversation-title" title="${safe(item.title)}"><span>${safe(item.title)}</span></strong>${meta?'<small>'+safe(meta)+'</small>':""}</span>
+      </button><time>${safe(time)}</time><button type="button" class="conversation-more" data-conversation-menu="${safe(item.id)}" aria-label="${safe(item.title)}的操作" aria-controls="conversationActions" aria-expanded="false">···</button>
+      </div></div>`;
+  }).join("")||'<p class="conversation-empty">'+(query?"没有匹配的对话。":conversationView==="pinned"?"从对话菜单置顶常用对话。":conversationView==="archived"?"还没有归档对话。":"开始新对话后会显示在这里。")+'</p>';
   if(rows.length>sidebarLimit)list.insertAdjacentHTML("beforeend",'<button type="button" class="older-conversations" id="loadOlderConversations">加载更多对话</button>');
   list.scrollTop=scroll;
 }
@@ -193,12 +227,22 @@ if(chatMarkdown && window.katex && typeof texmath !== "undefined"){
   for(const type of ["math_inline","math_inline_double","math_block","math_block_eqno"])
     chatMarkdown.renderer.rules[type]=renderFormula;
 }
-function messageMarkup(value){
+if(chatMarkdown&&window.customElements?.get("desk-code")){
+  const block=(tokens,index,options,env)=>{
+    const token=tokens[index],esc=chatMarkdown.utils.escapeHtml;
+    const lang=token.info?.trim().split(/\s+/)[0]||"";
+    const key=env.codeId?env.codeId+"-"+token.map[0]:"";
+    return '<desk-code data-key="'+esc(key)+'" data-lang="'+esc(lang)+'">'+esc(token.content)+'</desk-code>';
+  };
+  chatMarkdown.renderer.rules.fence=block;
+  chatMarkdown.renderer.rules.code_block=block;
+}
+function messageMarkup(value,codeId){
   const source=String(value??"");
-  return '<div class="message-markdown">'+(chatMarkdown?chatMarkdown.render(source):'<pre>'+safe(source)+'</pre>')+'</div>';
+  return '<div class="message-markdown">'+(chatMarkdown?chatMarkdown.render(source,{codeId}):'<pre>'+safe(source)+'</pre>')+'</div>';
 }
 function conversationExchange(job){
-  return '<article class="conversation-exchange"><div class="conversation-user">'+messageMarkup(job.prompt||job.title)+'</div>'+conversationAnswer(job)+'</article>';
+  return '<article class="conversation-exchange"><div class="conversation-user">'+(job.skillName?'<small class="used-skill">'+icon("pixels")+safe(job.skillName)+'</small>':"")+messageMarkup(job.prompt||job.title,"user-"+job.id)+'</div>'+conversationAnswer(job)+'</article>';
 }
 function workspaceAtLatest(scroller){
   return scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<28;
@@ -286,8 +330,8 @@ function generationMediaMarkup(job){
 
 function conversationAnswer(job){
   const body=job.status==="生成中"?generationProgressMarkup(job):
-    job.status==="已生成"?generationMediaMarkup(job):job.mode==="chat"?messageMarkup(job.answer||job.result||"")+(job.status==="回复中"?'<small class="dialog-note">正在回复…</small>':job.error?'<small class="dialog-note">'+safe(job.error)+'</small>':""):'<pre>'+safe(job.answer||job.result)+'</pre>';
-  return '<div class="conversation-answer" data-generation-answer="'+safe(job.id)+'"><strong>'+safe(job.modelName||"AI 对话")+'</strong>'+body+'</div>';
+    job.status==="已生成"?generationMediaMarkup(job):job.mode==="chat"?messageMarkup(job.answer||job.result||"",job.id)+(job.status==="回复中"&&!job.steps?'<small class="dialog-note">正在回复…</small>':job.error&&!(typeof executionMarkup==="function"&&job.steps&&job.status==="回复中断"&&job.coding&&job.calls===0&&job.sentText)?'<small class="dialog-note">'+safe(job.error)+'</small>':""):'<pre>'+safe(job.answer||job.result)+'</pre>';
+  return '<div class="conversation-answer" data-generation-answer="'+safe(job.id)+'"><strong>'+agentAttribution(job)+safe(job.modelName||"AI 对话")+'</strong>'+(typeof executionMarkup==='function'?executionMarkup(job):'')+body+(job.sources?.length&&job.status!=="回复中"?'<details class="source-details" open><summary>网页来源 · '+job.sources.length+'</summary>'+sourceList(job.sources)+'</details>':'')+'</div>';
 }
 
 function refreshGenerationAnswer(job){
@@ -370,6 +414,7 @@ function conversationTrash(){
 }
 function changeConversationStatus(item,status){
   item.status=status;
+  if(status==="archived")item.pinnedAt=0;
   item.updated=Date.now();
   if(status==="deleted"&&activeConversation===item.id)activeConversation=null;
   closeConversationMenu();
@@ -396,11 +441,11 @@ function submitConversationEdit(event){
 }
 document.addEventListener("input",event=>{
   if(event.target.id!=="conversationSearch")return;
-  conversationQuery=event.target.value;sidebarLimit=conversationPageSize;closeConversationMenu();updateConversationSidebar();
+  $("#conversationList").scrollTop=0;conversationQuery=event.target.value;sidebarLimit=conversationPageSize;closeConversationMenu();updateConversationSidebar();
 });
 document.addEventListener("change",event=>{
   if(event.target.id!=="conversationCategory")return;
-  conversationCategory=event.target.value;sidebarLimit=conversationPageSize;closeConversationMenu();updateConversationSidebar();
+  $("#conversationList").scrollTop=0;conversationCategory=event.target.value;sidebarLimit=conversationPageSize;closeConversationMenu();updateConversationSidebar();
   $("#conversationCategory")?.focus({preventScroll:true});
 });
 document.addEventListener("keydown",event=>{
@@ -423,12 +468,13 @@ document.addEventListener("click",event=>{
   if(button.id==="loadOlderConversations")loadOlderConversations();
   if(button.id==="newChat"||button.id==="brandIcon")newConversation();
   if(data.openConversation){
+    if(typeof pendingSkill!=="undefined")pendingSkill=null;
     activeConversation=data.openConversation;
     page="home";mode="chat";draft="";beforePolish=null;file=null;
     clearReference();render();window.scrollTo(0,0);
   }
   if(data.conversationView){
-    conversationView=data.conversationView;conversationCategory="";sidebarLimit=conversationPageSize;closeConversationMenu();
+    $("#conversationList").scrollTop=0;conversationView=data.conversationView;conversationCategory="";sidebarLimit=conversationPageSize;closeConversationMenu();
     document.querySelectorAll("[data-conversation-view]").forEach(control=>control.setAttribute("aria-pressed",String(control.dataset.conversationView===conversationView)));
     updateConversationSidebar();
   }
@@ -438,6 +484,13 @@ document.addEventListener("click",event=>{
     closeConversationMenu(true);
     const item=state.conversations.find(row=>row.id===data.conversationId);
     if(!item)return;
+    if(action==="pin"){
+      item.pinnedAt=item.pinnedAt?0:Date.now();
+      save();updateConversationSidebar();
+      $("#conversationList").scrollTop=0;
+      notify(item.pinnedAt?"已置顶":"已取消置顶");
+      return;
+    }
     if(action==="rename"||action==="category")showConversationEditor(item,action);
     if(action==="archive"||action==="unarchive"){
       if(activeConversation===item.id)activeConversation=null;
